@@ -60,7 +60,7 @@ def _same_origin(origin_or_ref: str | None, host_header: str | None) -> bool:
     if not host_header:
         return False
     parsed = urlsplit(origin_or_ref)
-    return parsed.scheme in ("http", "https") and parsed.netloc == host_header
+    return parsed.scheme == "http" and parsed.netloc == host_header
 
 
 @functools.cache

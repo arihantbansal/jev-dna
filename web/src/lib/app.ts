@@ -31,9 +31,19 @@ const state = {
 // Each user action owns the animations, replays, live requests and auto-play it starts. Starting another
 // action (or switching tab) aborts them, so a late result can never land in the wrong place.
 let work = new AbortController();
+let verifyCtrl = new AbortController();
+function resetLiveVerify() {
+  verifyCtrl.abort();
+  verifyCtrl = new AbortController();
+  const block = document.getElementById("verify-live-result");
+  if (block) block.hidden = true;
+  const err = document.getElementById("verify-error");
+  if (err) err.textContent = "";
+}
 function startWork(): AbortSignal {
   work.abort();
   work = new AbortController();
+  resetLiveVerify();
   return work.signal;
 }
 
@@ -217,6 +227,7 @@ async function showSearch(tab: SearchTab, search: Search, signal: AbortSignal) {
 
 function switchTab(tab: Tab) {
   startWork();
+  notice("logo", "");
   state.tab = tab;
   if (tab === "aki") {
     if (!state.game) startGame();
@@ -229,6 +240,14 @@ function switchTab(tab: Tab) {
   const search = state.searches[tab];
   $("method-note").textContent = usageNote(search?.usage);
   if (search) {
+    if (tab === "sketch") {
+      const doodle = DOODLE_EXAMPLES.find((x) => x === search);
+      if (doodle) {
+        const total = doodle.strokes.reduce((n, s) => n + s.length, 0);
+        paintDoodle(doodle, total);
+        setPressed(doodleChips, doodle.key);
+      }
+    }
     state.query = Float64Array.from(search.dna);
     rerank();
     return;
@@ -357,6 +376,7 @@ const sketchPoint = (e: PointerEvent): [number, number] => [
   (e.offsetY / sketch.clientHeight) * sketch.height,
 ];
 sketch.addEventListener("pointerdown", (e) => {
+  startWork();
   sketch.setPointerCapture(e.pointerId);
   setPressed(doodleChips, null);
   penStyle(0.06);
@@ -394,6 +414,7 @@ async function replayDoodle(d: Doodle) {
   setPressed(doodleChips, d.key);
   const total = d.strokes.reduce((n, s) => n + s.length, 0);
   await tween(900, (t) => paintDoodle(d, Math.floor(t * total)), signal, "linear");
+  if (signal.aborted) return;
   await showSearch("sketch", d, signal);
 }
 doodleChips.addEventListener("click", (e) => {
@@ -402,6 +423,7 @@ doodleChips.addEventListener("click", (e) => {
   if (d) replayDoodle(d);
 });
 $("sketch-clear").addEventListener("click", () => {
+  startWork();
   clearSketch();
   setPressed(doodleChips, null);
 });
@@ -422,11 +444,18 @@ $("sketch-go").addEventListener("click", (e) => {
 const liveBlock = $("verify-live-result");
 $("verify-live").addEventListener("click", async (e) => {
   const button = e.currentTarget as HTMLButtonElement;
-  if (!state.ranking) return;
+  if (state.tab !== "logo" || !state.ranking) {
+    $("verify-error").textContent = "Switch to the Logo search tab to verify its top 5 against the reference logo.";
+    return;
+  }
+  resetLiveVerify();
+  const signal = verifyCtrl.signal;
+  const candidates = state.ranking.order.slice(0, 5);
   button.disabled = true;
   $("verify-error").textContent = "";
   try {
-    const v = await api<Verification>("/api/verify", { candidates: state.ranking.order.slice(0, 5) });
+    const v = await api<Verification>("/api/verify", { candidates }, signal);
+    if (signal.aborted || state.tab !== "logo") return;
     const { heading, detail } = describeVerification("Live top 5", v);
     const [title, body, thumbs] = liveBlock.children;
     title.textContent = heading;
@@ -438,6 +467,7 @@ $("verify-live").addEventListener("click", async (e) => {
     });
     liveBlock.hidden = false;
   } catch (err) {
+    if (signal.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
     liveBlock.hidden = true;
     $("verify-error").textContent = `Live verification failed: ${err instanceof Error ? err.message : err}`;
   } finally {

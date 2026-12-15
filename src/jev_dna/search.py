@@ -100,8 +100,8 @@ def expected_info_gain(prior: np.ndarray, dna: np.ndarray) -> np.ndarray:
     """Binary-answer question-selection approximation: IG(j) = H(C) - E_a[H(C | a_j)] in bits.
 
     Note: assumes a hard yes/no observation model for fast greedy question selection;
-    actual updates clip soft answers to [EPS, 1 - EPS], so realized entropy reduction
-    is slightly smaller than the binary IG estimate.
+    actual updates use soft witness answers clipped to [EPS, 1 - EPS], so individual
+    steps can drop more than expected IG or occasionally increase entropy.
     """
     p = _clip(dna)
     h0 = entropy_bits(prior)

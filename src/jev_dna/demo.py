@@ -62,7 +62,28 @@ def render_doodle(doodle: dict, side: int = SKETCH_SIDE) -> Image.Image:
 
 
 def _req_fingerprint(req: Request) -> str:
-    payload = {"state": req.state, "questions": req.questions, "assets": req.assets}
+    # Canonicalize random per-call asset UUID keys to deterministic content hashes before hashing.
+    key_map: dict[str, str] = {}
+    canon_assets: dict[str, dict] = {}
+    for key, asset in sorted(req.assets.items()):
+        digest = hashlib.sha256(json.dumps(asset, sort_keys=True).encode()).hexdigest()[:12]
+        cname = f"asset_{digest}"
+        key_map[key] = cname
+        canon_assets[cname] = asset
+
+    def _canon(obj):
+        if isinstance(obj, str):
+            out = obj
+            for old, new in key_map.items():
+                out = out.replace(old, new)
+            return out
+        if isinstance(obj, list):
+            return [_canon(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: _canon(v) for k, v in obj.items()}
+        return obj
+
+    payload = {"state": _canon(req.state), "questions": _canon(req.questions), "assets": canon_assets}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 

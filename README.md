@@ -39,7 +39,7 @@ Ground truth: the TypeSafe logo glyph is **#948**, the glyph under pixel `(1186,
 
 The two verification calls used **2,553** (with target) and **2,552** (target removed) input tokens. In this optional step Jev sees the reference beside five isolated crops; it still never sees the wall.
 
-**Akinator** (greedy question selection using a binary-answer expected information gain approximation; actual updates clip soft answers to `[0.02, 0.98]`, so realized entropy drop is slightly smaller than the binary IG estimate):
+**Akinator** (greedy question selection using a binary-answer expected information gain approximation; actual updates use soft witness answers clipped to `[0.02, 0.98]`, so individual realized steps can drop more than expected IG or occasionally increase entropy):
 
 - Witness = live logo DNA: 1,458-glyph retrieval entropy drops **10.51 → 4.27 bits** after all 16 questions. #948 leads from question 3 onward (earlier steps have ties across identical trait buckets) and finishes at 31.1 % model posterior. Separately, the recorded 6-way verification `Choice` over the top-5 + `none` picks #948 at p = 0.97 (**0.19 bits** of 6-way Choice entropy — a separate distribution from the 1,458-glyph retrieval posterior).
 - Witness = #948's own DNA: 10.51 → 2.85 bits.
