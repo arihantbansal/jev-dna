@@ -14,7 +14,6 @@ model-implied posteriors rather than calibrated real-world match probabilities.
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,7 +206,7 @@ def verify_request(reference_png: bytes, candidate_pngs: list[bytes]) -> Request
 
 def _valid_prob(v: object) -> float:
     x = float(v)
-    if not math.isfinite(x) or not (0.0 <= x <= 1.0):
+    if not 0.0 <= x <= 1.0:
         raise ValueError(f"probability out of [0, 1]: {v!r}")
     return x
 
@@ -219,36 +218,30 @@ def verdict(answers: dict, candidate_ids: list[int]) -> dict:
         raise ValueError("candidate_ids must be unique non-negative integers")
 
     pick = answers["pick"]
-    valid_labels = {f"c{k}" for k in range(len(candidate_ids))}
+    labels = {f"c{k}": k for k in range(len(candidate_ids))}
     raw_probs = pick.get("probabilities")
     if not isinstance(raw_probs, dict):
         raise ValueError("choice probabilities missing")
-    probs = {k: _valid_prob(v) for k, v in raw_probs.items() if k in valid_labels or k == NONE}
-    nouls = [_valid_prob(answers[f"same.c{k}"]["noul"]) for k in range(len(candidate_ids))]
+    probs = {k: _valid_prob(v) for k, v in raw_probs.items() if k in labels or k == NONE}
+    nouls = [_valid_prob(answers[f"same.{label}"]["noul"]) for label in labels]
     best = int(np.argmax(nouls))
-    max_noul = max(nouls)
     chosen = pick.get("choice")
+    i = labels.get(chosen) if isinstance(chosen, str) else None
+    accepted = None
+    if (
+        i is not None
+        and probs.get(chosen, 0.0) >= CHOICE_MIN_PROB
+        and nouls[i] >= MATCH_THRESHOLD
+        and nouls[i] >= nouls[best] - NOUL_CONTENDER_TOL
+    ):
+        accepted = candidate_ids[i]
 
-    chosen_idx: int | None = None
-    if isinstance(chosen, str) and chosen in valid_labels:
-        chosen_idx = int(chosen[1:])
-    elif chosen != NONE:
-        # Fail closed on malformed/unexpected Choice label
-        chosen = NONE
-
-    chosen_prob = probs.get(chosen, 0.0) if chosen_idx is not None else 0.0
-    accept = (
-        chosen_idx is not None
-        and chosen_prob >= CHOICE_MIN_PROB
-        and nouls[chosen_idx] >= MATCH_THRESHOLD
-        and nouls[chosen_idx] >= max_noul - NOUL_CONTENDER_TOL
-    )
     return {
-        "choice": chosen,
+        "choice": chosen if i is not None else NONE,
         "choice_probabilities": probs,
         "choice_confidence": pick.get("confidence"),
         "same_design_nouls": [round(v, 3) for v in nouls],
-        "accepted_glyph": candidate_ids[chosen_idx] if accept and chosen_idx is not None else None,
-        "abstained": not accept,
+        "accepted_glyph": accepted,
+        "abstained": accepted is None,
         "best_noul_glyph": candidate_ids[best],
     }

@@ -33,22 +33,6 @@ def _index_fingerprint() -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def cache_path(cache_dir: Path, batch: int, start: int) -> Path:
-    return cache_dir / f"b{batch}_{start:04d}.json"
-
-
-def _load_valid_cache(path: Path, expected_ids: list[int], fp: str) -> dict | None:
-    if not path.exists():
-        return None
-    rec = json.loads(path.read_text())
-    if rec.get("ids") != expected_ids:
-        return None
-    # Older cache files without a fingerprint stay valid unless a mismatched fingerprint is recorded
-    if "fingerprint" in rec and rec["fingerprint"] != fp:
-        return None
-    return rec
-
-
 async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Path, fp: str) -> dict:
     # PNG encoding is CPU-bound: keep it off the event loop so in-flight requests keep flowing
     req = await asyncio.to_thread(lambda: dna_request_batch([seg.glyph_png_for_jev(i) for i in ids]))
@@ -73,20 +57,19 @@ async def score_wall(seg: Segmentation, cache_dir: Path, batch: int = BATCH, con
     done, todo = [], []
     for s in starts:
         ids = list(range(s, min(s + batch, len(seg.glyphs))))
-        p = cache_path(cache_dir, batch, s)
-        cached = _load_valid_cache(p, ids, fp)
-        if cached is not None:
-            done.append(cached)
-        else:
-            todo.append((s, ids))
+        path = cache_dir / f"b{batch}_{s:04d}.json"
+        if path.exists():
+            cached = json.loads(path.read_text())
+            # Legacy batches predate fingerprints.
+            if cached.get("ids") == ids and cached.get("fingerprint", fp) == fp:
+                done.append(cached)
+                continue
+        todo.append((ids, path))
     log(f"{len(done)} batches cached, {len(todo)} to request (batch={batch}, concurrency={concurrency})")
     if todo:
         t0 = time.perf_counter()
         async with JevClient(concurrency=concurrency) as jev:
-            tasks = [
-                _run_batch(jev, seg, ids, cache_path(cache_dir, batch, s), fp)
-                for s, ids in todo
-            ]
+            tasks = [_run_batch(jev, seg, ids, path, fp) for ids, path in todo]
             for i, fut in enumerate(asyncio.as_completed(tasks), 1):
                 done.append(await fut)
                 if i % 20 == 0 or i == len(tasks):

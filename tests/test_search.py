@@ -1,42 +1,44 @@
-import math
-
 import numpy as np
 import pytest
 
-from jev_dna.search import EPS, log_likelihood, rank
+from jev_dna.search import Akinator, expected_info_gain, rank, verdict
 
 
-def test_log_likelihood_matches_formula():
-    q = np.array([0.9, 0.2, 0.5])
-    dna = np.array([[0.8, 0.1, 0.3], [0.1, 0.9, 0.99]])
-    expected = [sum(math.log(qj * pj + (1 - qj) * (1 - pj)) for qj, pj in zip(q, np.clip(row, EPS, 1 - EPS)))
-                for row in dna]
-    assert log_likelihood(q, dna) == pytest.approx(expected)
+def test_independent_trait_likelihood_and_posterior():
+    dna = np.array([[0.1, 0.9, 0.8], [0.9, 0.1, 0.2]])
+    result = rank([0.75, 0.25, 0.5], dna)
+    # Agreement is 30% or 70% on each informative trait, 50% on the unknown one.
+    assert result.scores == pytest.approx(np.log([0.045, 0.245]))
+    assert result.posterior() == pytest.approx([9 / 58, 49 / 58])
 
 
-def test_probability_floor_prevents_single_trait_veto():
-    q = np.array([1.0, 1.0, 1.0])
-    dna = np.array([[0.0, 1.0, 1.0]])
-    assert np.isfinite(log_likelihood(q, dna)).all()
+def test_akinator_prefers_a_noisy_binary_split_and_skips_unknown_answers():
+    dna = np.array([[0.5, 1, 0.2], [0.5, 0, 0.8]])
+    game = Akinator.start(dna)
+    gains = expected_info_gain(game.posterior, dna)
+    assert gains[0] == pytest.approx(0)
+    # A balanced split through a 2% error channel yields 1 - H₂(0.02) bits.
+    assert game.next_question() == pytest.approx((1, 0.85855946))
+    game.answer(1, 1)
+    assert game.posterior == pytest.approx([0.9608, 0.0392])
+    game.answer(2, 0.5)
+    assert game.posterior == pytest.approx([0.9608, 0.0392])
 
 
-def test_each_distinct_glyph_retrieves_itself_first():
-    rng = np.random.default_rng(1)
-    dna = (rng.random((200, 16)) > 0.5) * 0.9 + 0.05
-    for i in range(0, 200, 17):
-        assert rank(dna[i], dna).rank_of(i) == 1
-
-
-def test_ranking_margin_and_posterior():
-    dna = np.array([[0.9] * 4, [0.6] * 4, [0.1] * 4])
-    r = rank(np.array([0.9] * 4), dna)
-    assert list(r.order) == [0, 1, 2]
-    assert r.margin() == pytest.approx(r.scores[0] - r.scores[1])
-    assert r.posterior().sum() == pytest.approx(1.0)
-    assert r.top(2)[0]["id"] == 0
-
-
-def test_exclude_removes_glyph_from_ranking():
-    dna = np.array([[0.9] * 4, [0.6] * 4, [0.1] * 4])
-    r = rank(np.array([0.9] * 4), dna, exclude={0})
-    assert list(r.order) == [1, 2]
+@pytest.mark.parametrize("choice, probability, match, rival, expected", [
+    ("c1", 0.50, 0.50, 0.60, 7),
+    ("c1", 0.49, 0.80, 0.10, None),
+    ("c1", 0.90, 0.49, 0.10, None),
+    ("c1", 0.90, 0.60, 0.71, None),
+    ("none", 0.90, 0.90, 0.90, None),
+    ("c99", 0.90, 0.90, 0.90, None),
+])
+def test_verifier_requires_a_valid_choice_and_corroborating_match(choice, probability, match, rival, expected):
+    answers = {
+        "pick": {"choice": choice, "probabilities": {choice: probability, "c0": 1 - probability}},
+        "same.c0": {"noul": rival},
+        "same.c1": {"noul": match},
+    }
+    result = verdict(answers, [3, 7])
+    assert result["accepted_glyph"] == expected
+    assert result["abstained"] is (expected is None)

@@ -8,7 +8,7 @@ No CLIP, no embeddings, no pixel descriptors, no templates, no hole counting, an
 
 ## Results (measured live, `jev-1.14.0`)
 
-Ground truth: the TypeSafe logo glyph is **#948**, the glyph under pixel `(1186, 614)`. That coordinate and id never enter segmentation, indexing, or retrieval ranking, and [`tests/test_offline_replay.py`](tests/test_offline_replay.py) fails if any solver module mentions them. Outside the solver, `#948` is used in three explicitly labeled places: (1) scoring retrieval ranks, (2) removing `#948` to build the negative-control abstention check, and (3) the optional explicit `#948` self-witness preset in Akinator.
+The [offline replay tests](tests/test_offline_replay.py) locate the TypeSafe logo at pixel `(1186, 614)` in **glyph #948** and compare every bounding box with the recorded index. Segmentation, indexing, and ranking run without knowing the answer. We use #948 to score results, remove the target for the abstention check, and replay its Akinator self-witness game.
 
 | Query (1 Jev call each, 16 nouls) | Rank of #948 / 1,458 | Margin #1 vs #2 | Model posterior of #1 | Input tokens | Latency |
 |---|---|---|---|---|---|
@@ -103,9 +103,8 @@ The app imports `data/dna_index.json`, `data/demo_traces.json`, `data/atlas.json
 
 ```bash
 uv sync
-uv run pytest                                   # 38 tests: segmentation, Bayes scoring, info-gain math,
-                                                # abstention logic, offline-replay integrity, no-ground-truth check
-uv run python scripts/fetch_assets.py           # verifies asset checksums (restores with --from DIR / --url-base URL)
+uv run pytest -q                                # 14 tests covering segmentation, Bayesian scoring, six-trait ablation,
+                                                # Akinator, verifier decisions, offline replay and web/dist confinement
 uv run jev-dna segment --at 1186 614            # 1458 glyphs; glyph under (1186,614): 948  (scoring only)
 uv run jev-dna akinator                         # offline Akinator with the recorded logo DNA as witness
 uv run jev-dna akinator --interactive           # you answer: y / py / ? / pn / n
