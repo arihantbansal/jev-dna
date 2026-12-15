@@ -8,29 +8,53 @@ interrupted run never pays twice for the same batch.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 from pathlib import Path
 
 from . import ASSETS, DATA
-from .client import JevClient, dna_request_batch, parse_dna
+from .client import DEFAULT_MODEL, JevClient, dna_request_batch, parse_dna
 from .segment import Segmentation, save_sprite_sheet, segment, sprite_sheet
-from .traits import TRAITS
+from .traits import STYLE_NOTE, TRAITS
 from . import segment as seg_mod
 
 BATCH = 6
 SPRITE_CELL = 40
 
 
+def _index_fingerprint() -> str:
+    payload = {
+        "model": DEFAULT_MODEL,
+        "style": STYLE_NOTE,
+        "traits": [(t.key, t.question) for t in TRAITS],
+        "seg": (seg_mod.RED_MIN, seg_mod.RED_OVER_GREEN, seg_mod.DILATE, seg_mod.MIN_AREA),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def cache_path(cache_dir: Path, batch: int, start: int) -> Path:
     return cache_dir / f"b{batch}_{start:04d}.json"
 
 
-async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Path) -> dict:
+def _load_valid_cache(path: Path, expected_ids: list[int], fp: str) -> dict | None:
+    if not path.exists():
+        return None
+    rec = json.loads(path.read_text())
+    if rec.get("ids") != expected_ids:
+        return None
+    # Older cache files without a fingerprint stay valid unless a mismatched fingerprint is recorded
+    if "fingerprint" in rec and rec["fingerprint"] != fp:
+        return None
+    return rec
+
+
+async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Path, fp: str) -> dict:
     # PNG encoding is CPU-bound: keep it off the event loop so in-flight requests keep flowing
     req = await asyncio.to_thread(lambda: dna_request_batch([seg.glyph_png_for_jev(i) for i in ids]))
     resp = await jev.ask(req)
     rec = {
+        "fingerprint": fp,
         "ids": ids,
         "dna": [parse_dna(resp.answers, prefix=f"g{k}.") for k in range(len(ids))],
         "usage": resp.usage(),
@@ -42,23 +66,26 @@ async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Pa
 async def score_wall(seg: Segmentation, cache_dir: Path, batch: int = BATCH, concurrency: int = 12,
                      limit_batches: int | None = None, log=print) -> list[dict]:
     cache_dir.mkdir(parents=True, exist_ok=True)
+    fp = _index_fingerprint()
     starts = list(range(0, len(seg.glyphs), batch))
     if limit_batches is not None:
         starts = starts[:limit_batches]
     done, todo = [], []
     for s in starts:
+        ids = list(range(s, min(s + batch, len(seg.glyphs))))
         p = cache_path(cache_dir, batch, s)
-        if p.exists():
-            done.append(json.loads(p.read_text()))
+        cached = _load_valid_cache(p, ids, fp)
+        if cached is not None:
+            done.append(cached)
         else:
-            todo.append(s)
+            todo.append((s, ids))
     log(f"{len(done)} batches cached, {len(todo)} to request (batch={batch}, concurrency={concurrency})")
     if todo:
         t0 = time.perf_counter()
         async with JevClient(concurrency=concurrency) as jev:
             tasks = [
-                _run_batch(jev, seg, list(range(s, min(s + batch, len(seg.glyphs)))), cache_path(cache_dir, batch, s))
-                for s in todo
+                _run_batch(jev, seg, ids, cache_path(cache_dir, batch, s), fp)
+                for s, ids in todo
             ]
             for i, fut in enumerate(asyncio.as_completed(tasks), 1):
                 done.append(await fut)

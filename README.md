@@ -2,52 +2,60 @@
 
 **Zero-embedding cross-modal visual search and an information-theoretic Akinator, built entirely from Jev `noul` judgments.**
 
-Jev (`jev-latest` → `jev-1.14.0`) has no embedding endpoint and generates no free text. It answers typed questions with calibrated probabilities, and one request can carry many of them. JevDNA treats 16 generic yes/no visual questions as a coordinate system. It asks all 16 about every glyph on the puzzle wall (`assets/challenge.jpg`, 1,458 pink glyphs), which turns each glyph into a 16-dimensional probability vector, its "Visual DNA". Any query becomes the same 16 numbers in **one** Jev call, whether it is a reference image, a sentence, or a doodle. Matching is then exact Bayesian arithmetic over the whole wall, done offline in under a millisecond.
+Jev (`jev-latest` → `jev-1.14.0`) has no embedding endpoint and generates no free text. It answers typed questions with soft probabilities, and one request can carry many of them. JevDNA treats 16 generic yes/no visual questions as a coordinate system. It asks all 16 about every glyph on the puzzle wall (`assets/challenge.jpg`, 1,458 pink glyphs), which turns each glyph into a 16-dimensional probability vector, its "Visual DNA". Any query becomes the same 16 numbers in **one** Jev call, whether it is a reference image, a sentence, or a doodle. Matching then scores all 1,458 glyphs offline in under a millisecond under an independent-trait agreement model with a uniform prior.
 
-No CLIP, no embeddings, no pixel descriptors, no templates, no hole counting, and no logo-specific traits ([`traits.py`](src/jev_dna/traits.py)).
+No CLIP, no embeddings, no pixel descriptors, no templates, no hole counting, and no logo-specific rules ([`traits.py`](src/jev_dna/traits.py)).
 
 ## Results (measured live, `jev-1.14.0`)
 
-Ground truth: the TypeSafe logo glyph is **#948**, the glyph under pixel `(1186, 614)`. That coordinate and that id are used **only to score results**. They never reach segmentation, indexing, search, or the Akinator, and [`tests/test_offline_replay.py`](tests/test_offline_replay.py) fails if any solver module mentions them.
+Ground truth: the TypeSafe logo glyph is **#948**, the glyph under pixel `(1186, 614)`. That coordinate and id never enter segmentation, indexing, or retrieval ranking, and [`tests/test_offline_replay.py`](tests/test_offline_replay.py) fails if any solver module mentions them. Outside the solver, `#948` is used in three explicitly labeled places: (1) scoring retrieval ranks, (2) removing `#948` to build the negative-control abstention check, and (3) the optional explicit `#948` self-witness preset in Akinator.
 
-| Query (1 Jev call each, 16 nouls) | Rank of #948 / 1,458 | Margin #1 vs #2 | Posterior of #1 | Input tokens | Latency |
+| Query (1 Jev call each, 16 nouls) | Rank of #948 / 1,458 | Margin #1 vs #2 | Model posterior of #1 | Input tokens | Latency |
 |---|---|---|---|---|---|
 | `typesafe_logo.png`, decoupled (never shown with the wall) | **1** | 0.543 nats (1.72×) | 31.1 % | 1,250 | 0.65 s |
 | Text: *"a tall logo made of interlocking three-dimensional isometric boxes that together form a letter S, drawn as a thin wireframe outline…"* | **1** | 0.679 nats (1.97×) | 38.4 % | 800 | 0.64 s |
 | Doodle: isometric S drawn from memory | **1** | 0.754 nats (2.12×) | 35.2 % | 1,083 | 0.30 s |
-| Text: *"an isometric cube drawn inside a hexagon"* | 7 | top-12 are all hex/iso cubes | | 777 | 0.63 s |
-| Text: *"a four-petal flower"* / doodle: four-petal flower | 1458 / 1458 | top-8 are clover/flower glyphs | | 772 / 1,084 | |
-| Text: *"a hollow circular donut ring"* / doodle: ring | 1458 / 1458 | top-8 are plain donuts | | 773 / 1,084 | |
+| Text: *"an isometric cube drawn inside a hexagon"* | 7 | top-12 are hex/iso cubes | | 777 | 0.63 s |
+| Text: *"a four-petal flower"* / doodle: four-petal flower | 1458 / 1458 | top-8 are mostly clover/flower glyphs (clover doodle includes one ring-like glyph, #1124) | | 772 / 1,084 | |
+| Text: *"a hollow circular donut ring"* / doodle: ring | 1458 / 1458 | top-8 are ring/donut glyphs (#230 has a small central mark) | | 773 / 1,084 | |
 | Text: *"a solid five-pointed star"* | 1428 | the wall has no star; returns angular badges | | 774 | |
 
-A second live logo query, run later from the web app, ranked #948 #1 again with a 0.509-nat margin. Run-to-run noul variance is about ±0.03.
+*(Separately observed during an interactive web smoke test, not committed as a trace: a second live logo query also ranked #948 #1 with a 0.509-nat margin; run-to-run noul variation was roughly ±0.03.)*
 
-**Honest caveat on margins.** Our earlier probe reported 7.0 and 10.4 nat margins, but those were against **5 sampled glyphs**. Against all 1,458 glyphs the runner-up is #823, another isometric hexagon icon, and the margin is about 0.5–0.75 nats. The ranking is right, but the vector alone is not decisive. That is why the optional verification step exists:
+**6-trait ablation (defending against trait-selection bias).** Several traits (`is_3d_isometric`, `taller_than_wide`, `wireframe_hollow`, `interlocking_stacked`, `letter_like`, `multiple_windows`) overlap with the TypeSafe logo's visual structure. Neutralizing **all six** of them to `0.5` simultaneously (tested automatically in [`tests/test_offline_replay.py`](tests/test_offline_replay.py)) still leaves **#948 ranked #1 / 1,458** on all three logo queries:
+
+| Ablated query (10 remaining generic traits only) | Rank of #948 / 1,458 | Margin #1 vs #2 |
+|---|---|---|
+| `typesafe_logo.png` (decoupled) | **1** | 0.263 nats (1.30×) |
+| English text description | **1** | 0.238 nats (1.27×) |
+| Doodle drawn from memory | **1** | 0.213 nats (1.24×) |
+
+**Honest caveat on margins & posteriors.** Because visual traits are correlated, normalized softmax weights are model-implied posteriors under an independence assumption rather than calibrated real-world probabilities. Against all 1,458 glyphs the runner-up is #823, another isometric hexagon icon, and the margin is 0.54–0.75 nats. The ranking is right, but the 16-trait vector alone is not decisive. That is why the optional verification step exists:
 
 | Verification (1 call: 1 `choice` over top-5 crops + `none`, plus 5 companion "same design?" `noul`s) | Choice | Companion noul | Verdict |
 |---|---|---|---|
 | Top-5 from the full index | **#948 p = 0.97**, none 0.03 | #948 = 0.81, others ≤ 0.12 | **ACCEPT #948** |
 | Same query with #948 removed from the index | **none p = 0.70** | max 0.27 | **ABSTAIN** |
 
-Each verification call used 2,553 input tokens. In this step Jev sees the reference beside five isolated crops. It never sees the wall.
+The two verification calls used **2,553** (with target) and **2,552** (target removed) input tokens. In this optional step Jev sees the reference beside five isolated crops; it still never sees the wall.
 
-**Akinator** (greedy expected information gain over the posterior on all 1,458 glyphs):
+**Akinator** (greedy question selection using a binary-answer expected information gain approximation; actual updates clip soft answers to `[0.02, 0.98]`, so realized entropy drop is slightly smaller than the binary IG estimate):
 
-- Witness = live logo DNA: entropy drops **10.51 → 4.27 bits** after 16 questions. #948 is the leader from question 3 onward and finishes at 31.1 %. The recorded verification Choice then brings it to **0.19 bits**.
+- Witness = live logo DNA: 1,458-glyph retrieval entropy drops **10.51 → 4.27 bits** after all 16 questions. #948 leads from question 3 onward (earlier steps have ties across identical trait buckets) and finishes at 31.1 % model posterior. Separately, the recorded 6-way verification `Choice` over the top-5 + `none` picks #948 at p = 0.97 (**0.19 bits** of 6-way Choice entropy — a separate distribution from the 1,458-glyph retrieval posterior).
 - Witness = #948's own DNA: 10.51 → 2.85 bits.
 - All 1,458 glyphs as self-witnesses: the target finishes top-1 in 14.7 % of games, top-5 in 34.9 %, top-20 in 58.5 % (median rank 14), with a mean final entropy of 9.50 bits. Most of the wall consists of near-identical donuts and flowers that 16 coarse traits cannot tell apart. Distinctive glyphs like the logo separate well. We report this number rather than hide it.
 
-## Cost (all live calls made while building this repo)
+## Cost
 
-| Phase | Requests | Nouls / other | Input tokens | Cost |
+Committed artifacts in `data/` substantiate **254 live requests** and **1,150,194 input tokens** (**$0.04831** at $0.042 / 1M input tokens; output tokens are free per [docs](https://docs.typesafe.ai/models)):
+
+| Phase | Requests | Nouls / other | Input tokens | Cost (committed) |
 |---|---|---|---|---|
-| Dry run (1 batch + logo) | 2 | 112 | 5,926 | $0.00025 |
-| Index the wall: 6 glyphs × 16 traits per request | 243 | 23,328 | 1,136,692 | $0.04774 |
-| Demo traces: logo, 5 texts, 3 doodles, 2 verifications | 11 | 154 + 2 choices | 13,502 | $0.00057 |
-| Live web-app smoke test (logo, verify, text) | 3 | 37 + 1 choice | ≈ 4,600 | ≈ $0.0002 |
-| **Total** | **259** | | **≈ 1.161 M** | **≈ $0.049** |
+| Index the wall (`data/dna_index.json`): 6 glyphs × 16 traits per request | 243 | 23,328 nouls | 1,136,692 | $0.04774 |
+| Demo traces (`data/demo_traces.json`): logo, 5 texts, 3 doodles, 2 verifications | 11 | 154 nouls + 2 choices | 13,502 | $0.00057 |
+| **Subtotal substantiated by committed traces** | **254** | | **1,150,194** | **$0.04831** |
 
-The price is $0.042 per million input tokens, and output tokens are free ([docs](https://docs.typesafe.ai/models)). Indexing took 29.8 s of wall time at 12-way concurrency. Indexing rate: 4,678 tokens and 96 judgments per request. About 20 s of that run was CPU-bound PNG encoding stalling the event loop, which `indexer.py` now moves to a thread. That fix has not been re-measured live, because every batch was already cached.
+Separately observed during development (not committed as traces): a 2-request dry run (5,926 input tokens, $0.00025) and a 3-request live web smoke test (≈4,600 input tokens, ≈$0.0002), bringing total development spend to ≈$0.049 across 259 calls. Initial wall indexing took 29.8 s (observed live before moving CPU-bound PNG encoding to a worker thread in `indexer.py`, which has not been re-timed because batches were cached).
 
 ## Architecture
 

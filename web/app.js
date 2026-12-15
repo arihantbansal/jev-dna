@@ -95,7 +95,16 @@ const S = {
   view: 0,
   morph: 0,
   aki: null,
+  reqSeq: 0,
+  queryRaf: null,
+  doodleRaf: null,
 };
+
+function cancelPendingAnimations() {
+  S.reqSeq += 1;
+  if (S.queryRaf !== null) { cancelAnimationFrame(S.queryRaf); S.queryRaf = null; }
+  if (S.doodleRaf !== null) { cancelAnimationFrame(S.doodleRaf); S.doodleRaf = null; }
+}
 
 // ------------------------------------------------------------------ live API
 async function api(path, body) {
@@ -118,11 +127,14 @@ async function detectLive() {
 }
 
 // ------------------------------------------------------------------ ranking
-function setQuery(dna, { usage = null, label = "", animate = false } = {}) {
+function setQuery(dna, { usage = null, label = "", animate = false, tab = S.tab, seq = null } = {}) {
+  if (seq !== null && (seq !== S.reqSeq || tab !== S.tab)) return Promise.resolve();
+  if (S.queryRaf !== null) { cancelAnimationFrame(S.queryRaf); S.queryRaf = null; }
+  const mySeq = seq ?? ++S.reqSeq;
   S.base = Float64Array.from(dna);
   S.usage = usage;
   S.queryLabel = label;
-  S.perTab[S.tab] = { dna: Float64Array.from(dna), usage, label };
+  S.perTab[tab] = { dna: Float64Array.from(dna), usage, label };
   if (!animate) {
     S.query = Float64Array.from(dna);
     rerank();
@@ -132,13 +144,15 @@ function setQuery(dna, { usage = null, label = "", animate = false } = {}) {
   const t0 = performance.now();
   return new Promise((resolve) => {
     const step = (now) => {
+      if (mySeq !== S.reqSeq || S.tab !== tab) { S.queryRaf = null; resolve(); return; }
       const t = Math.min(1, (now - t0) / 650);
       const e = 1 - Math.pow(1 - t, 3);
       for (let j = 0; j < NT; j++) S.query[j] = from[j] + (dna[j] - from[j]) * e;
       rerank();
-      if (t < 1) requestAnimationFrame(step); else resolve();
+      if (t < 1) S.queryRaf = requestAnimationFrame(step);
+      else { S.queryRaf = null; resolve(); }
     };
-    requestAnimationFrame(step);
+    S.queryRaf = requestAnimationFrame(step);
   });
 }
 function rerank() {
@@ -434,6 +448,8 @@ function renderTabOutputs() {
 
 // ------------------------------------------------------------------ tabs
 function switchTab(tab) {
+  cancelPendingAnimations();
+  if (S.aki && S.aki.timer) { clearInterval(S.aki.timer); S.aki.timer = null; }
   S.tab = tab;
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   ["logo", "text", "sketch", "aki"].forEach((t) => ($(`tab-${t}`).hidden = t !== tab));
@@ -479,13 +495,15 @@ function replayLogo() {
   return setQuery(TR.logo.dna, { usage: TR.logo.usage, label: "TypeSafe logo (recorded)", animate: true });
 }
 async function liveLogo() {
+  const originTab = S.tab;
+  const seq = ++S.reqSeq;
   const btn = $("logo-live");
   btn.disabled = true;
   btn.textContent = "Asking Jev…";
   try {
     const r = await api("/api/dna", { image_png_b64: await pngToB64("../assets/typesafe_logo.png") });
-    await setQuery(r.dna, { usage: r.usage, label: "TypeSafe logo (live)", animate: true });
-  } catch (e) { alert(`Live query failed: ${e.message}`); }
+    await setQuery(r.dna, { usage: r.usage, label: "TypeSafe logo (live)", animate: true, tab: originTab, seq });
+  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live query failed: ${e.message}`); }
   btn.disabled = false;
   btn.textContent = "Run live";
 }
@@ -569,11 +587,14 @@ $("text-form").addEventListener("submit", async (e) => {
     alert("Offline replay: pick a recorded query, or run `uv run jev-dna serve` with TYPESAFE_API_KEY set for live text search.");
     return;
   }
+  const originTab = S.tab;
+  const seq = ++S.reqSeq;
   try {
     const r = await api("/api/dna", { text });
+    if (seq !== S.reqSeq || S.tab !== originTab) return;
     document.querySelectorAll("#text-chips .chip").forEach((c) => c.classList.remove("on"));
-    await setQuery(r.dna, { usage: r.usage, label: `${text} (live)`, animate: true });
-  } catch (err) { alert(`Live query failed: ${err.message}`); }
+    await setQuery(r.dna, { usage: r.usage, label: `${text} (live)`, animate: true, tab: originTab, seq });
+  } catch (err) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live query failed: ${err.message}`); }
 });
 
 // ------------------------------------------------------------------ mode 3: sketch
@@ -629,6 +650,9 @@ function buildDoodleChips() {
   });
 }
 function replayDoodle(k) {
+  cancelPendingAnimations();
+  const originTab = S.tab;
+  const seq = S.reqSeq;
   const d = TR.doodles[k];
   document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.toggle("on", c.dataset.key === k));
   clearSketch();
@@ -638,6 +662,7 @@ function replayDoodle(k) {
   const t0 = performance.now(), dur = 1100;
   return new Promise((resolve) => {
     const step = (now) => {
+      if (seq !== S.reqSeq || S.tab !== originTab) { S.doodleRaf = null; resolve(); return; }
       const n = Math.floor(Math.min(1, (now - t0) / dur) * segs.length);
       clearSketch();
       strokeStyle(d.width);
@@ -650,10 +675,13 @@ function replayDoodle(k) {
         });
         sctx.stroke();
       }
-      if (n < segs.length) requestAnimationFrame(step);
-      else setQuery(d.dna, { usage: d.usage, label: `${d.label} doodle`, animate: true }).then(resolve);
+      if (n < segs.length) S.doodleRaf = requestAnimationFrame(step);
+      else {
+        S.doodleRaf = null;
+        setQuery(d.dna, { usage: d.usage, label: `${d.label} doodle`, animate: true, tab: originTab, seq }).then(resolve);
+      }
     };
-    requestAnimationFrame(step);
+    S.doodleRaf = requestAnimationFrame(step);
   });
 }
 async function searchSketch() {
@@ -661,20 +689,25 @@ async function searchSketch() {
     alert("Offline replay: tap a recorded doodle, or run `uv run jev-dna serve` with TYPESAFE_API_KEY set to search your own sketch live.");
     return;
   }
+  const originTab = S.tab;
+  const seq = ++S.reqSeq;
   const btn = $("sketch-go");
   btn.disabled = true;
   btn.textContent = "Asking Jev…";
   try {
     const r = await api("/api/dna", { image_png_b64: sk.toDataURL("image/png").split(",")[1] });
-    document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.remove("on"));
-    await setQuery(r.dna, { usage: r.usage, label: "your sketch (live)", animate: true });
-  } catch (e) { alert(`Live sketch query failed: ${e.message}`); }
+    if (seq === S.reqSeq && S.tab === originTab) {
+      document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.remove("on"));
+      await setQuery(r.dna, { usage: r.usage, label: "your sketch (live)", animate: true, tab: originTab, seq });
+    }
+  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live sketch query failed: ${e.message}`); }
   btn.disabled = false;
   btn.textContent = "Search sketch";
 }
 
 // ------------------------------------------------------------------ mode 4: Akinator
 function newGame() {
+  if (S.aki && S.aki.timer) { clearInterval(S.aki.timer); S.aki.timer = null; }
   const mode = $("aki-target").value;
   let target = null, witness = null, known = false;
   if (mode === "logo") { witness = Float64Array.from(TR.logo.dna); target = LOGO_GLYPH; known = true; }
@@ -730,13 +763,22 @@ function renderAki() {
   $("aki-bits").textContent = fmt(h, 2);
   $("aki-fill").style.width = `${(h / H0) * 100}%`;
   const leader = a.top[0];
-  const tRank = a.known ? 1 + Array.prototype.filter.call(a.post, (v) => v > a.post[a.target]).length : null;
+  let tRank = null, tTies = 0;
+  if (a.known) {
+    const tp = a.post[a.target];
+    tRank = 1;
+    for (let i = 0; i < N; i++) {
+      if (a.post[i] > tp + 1e-12) tRank++;
+      else if (i !== a.target && Math.abs(a.post[i] - tp) <= 1e-12) tTies++;
+    }
+  }
+  const tieLabel = tTies > 0 ? ` (tied with ${tTies.toLocaleString()})` : "";
   const live = a.post.reduce((n, v) => n + (v > 1e-3 ? 1 : 0), 0);
   $("aki-meta").innerHTML = "";
   $("aki-meta").append(
     document.createTextNode(`≈ ${Math.pow(2, h).toFixed(1)} effective candidates · ${live} above 0.1%`),
     document.createElement("br"),
-    document.createTextNode(`leader #${leader} (${(a.post[leader] * 100).toFixed(1)}%)${tRank ? ` · target rank ${tRank}` : ""}`),
+    document.createTextNode(`leader #${leader} (${(a.post[leader] * 100).toFixed(1)}%)${tRank ? ` · target rank ${tRank}${tieLabel}` : ""}`),
   );
   // sparkline
   const sv = $("aki-spark");
@@ -803,11 +845,19 @@ function akiSummary(h, leader) {
   }
   if (a.mode === "logo") {
     const v = TR.verification.with_target;
-    const pr = Object.values(v.choice_probabilities);
-    const hc = entropy(pr);
+    const witnessMatches = a.witness0 && arraysClose(a.witness0, TR.logo.dna) &&
+      a.log.length === NT && a.log.every((e) => Math.abs(e.value - TR.logo.dna[e.j]) <= 1e-6);
+    const candsMatch = a.top.length === v.candidates.length &&
+      a.top.every((id, idx) => id === v.candidates[idx]);
     const n = document.createElement("div");
     n.className = "note";
-    n.textContent = `Finishing move (recorded live): 1 Jev Choice over the top-5 picks #${v.accepted_glyph} with p=${fmt(v.choice_probabilities.c0, 2)}, so the remaining uncertainty drops to ${fmt(hc, 2)} bits.`;
+    if (witnessMatches && candsMatch) {
+      const pr = Object.values(v.choice_probabilities);
+      const hc = entropy(pr);
+      n.textContent = `Separate step-2 verification (recorded live on this exact top-5): 1 Jev Choice over these 5 crops + none picks #${v.accepted_glyph} at p=${fmt(v.choice_probabilities.c0, 2)} (6-way Choice entropy: ${fmt(hc, 2)} bits).`;
+    } else {
+      n.textContent = "Recorded step-2 verification is only valid for the unmodified logo witness and its recorded top-5 candidates; it is not shown for this edited run.";
+    }
     box.appendChild(n);
   }
   const th = document.createElement("div");

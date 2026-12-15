@@ -46,11 +46,39 @@ def test_recorded_verification_accepts_then_abstains():
 
 def test_verdicts_recompute_from_recorded_answers():
     for name in ("with_target", "target_removed"):
-        raw = json.loads((DATA / "cache" / f"demo_verify_{name}.json").read_text()) if (DATA / "cache").exists() else None
-        if raw is None:
-            pytest.skip("raw cache not present (gitignored)")
-        assert verdict(raw["answers"], TRACES["verification"][name]["candidates"])["abstained"] == \
-            TRACES["verification"][name]["abstained"]
+        rec = TRACES["verification"][name]
+        answers = {
+            "pick": {
+                "choice": rec["choice"],
+                "probabilities": rec["choice_probabilities"],
+                "confidence": rec.get("choice_confidence"),
+            },
+            **{f"same.c{k}": {"noul": v} for k, v in enumerate(rec["same_design_nouls"])},
+        }
+        recomputed = verdict(answers, rec["candidates"])
+        assert recomputed["abstained"] == rec["abstained"]
+        assert recomputed["accepted_glyph"] == rec["accepted_glyph"]
+
+
+def test_six_trait_ablation_still_ranks_true_glyph_first(idx):
+    # Neutralize the six traits closest to the logo's geometry and verify all three logo queries still rank #948 #1.
+    trait_keys = [t["key"] for t in idx.meta["traits"]]
+    drop_keys = {
+        "is_3d_isometric",
+        "taller_than_wide",
+        "wireframe_hollow",
+        "interlocking_stacked",
+        "letter_like",
+        "multiple_windows",
+    }
+    drop_idx = [i for i, k in enumerate(trait_keys) if k in drop_keys]
+    assert len(drop_idx) == 6
+    for q_dna in (TRACES["logo"]["dna"], TRACES["text"]["typesafe"]["dna"], TRACES["doodles"]["iso_s"]["dna"]):
+        ablated = np.array(q_dna, dtype=float)
+        ablated[drop_idx] = 0.5
+        r = rank(ablated, idx.dna)
+        assert r.rank_of(948) == 1
+        assert r.margin() > 0.20
 
 
 def test_akinator_trace_matches_engine(idx):

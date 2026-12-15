@@ -6,6 +6,7 @@ Every live response is cached under data/cache/, so re-running only recomputes a
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 
@@ -67,13 +68,22 @@ def _png(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def _req_fingerprint(req: Request) -> str:
+    payload = {"state": req.state, "questions": req.questions, "assets": req.assets}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+
 async def _cached(jev_factory, name: str, req_fn) -> dict:
     path = DATA / "cache" / f"demo_{name}.json"
+    req = req_fn()
+    fp = _req_fingerprint(req)
     if path.exists():
-        return json.loads(path.read_text())
+        rec = json.loads(path.read_text())
+        if "fingerprint" not in rec or rec["fingerprint"] == fp:
+            return rec
     jev = await jev_factory()
-    resp = await jev.ask(req_fn())
-    rec = {"answers": resp.answers, "usage": resp.usage()}
+    resp = await jev.ask(req)
+    rec = {"fingerprint": fp, "answers": resp.answers, "usage": resp.usage()}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rec))
     return rec
