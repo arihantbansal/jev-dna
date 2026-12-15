@@ -944,7 +944,7 @@ function akiSummary(h, leader) {
     if (witnessMatches && candsMatch) {
       const hc = entropy(Object.values(v.choice_probabilities));
       out.push(el("span", "caption",
-        `Recorded verification on this exact top 5: one Jev choice over the 5 crops and none picked #${v.accepted_glyph} at ${fmt(v.choice_probabilities.c0, 2)}. ` +
+        `Recorded verification on this exact top 5: Jev chose #${v.accepted_glyph} from five crops and a ‘none’ option at ${fmt(v.choice_probabilities.c0, 2)}. ` +
         `Its 6-way choice entropy is ${fmt(hc, 2)} bits, separate from the ${fmt(h, 2)}-bit retrieval entropy over ${NF} glyphs.`));
     } else {
       out.push(el("span", "caption", "Recorded verification applies only to the unedited logo witness and its recorded top 5, so it is not shown for this run."));
