@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import ASSETS, DATA
-from .client import DEFAULT_MODEL, JevClient, dna_request_batch, parse_dna
+from .client import MODEL, JevClient, dna_request_batch, parse_dna
 from .segment import Segmentation, save_sprite_sheet, segment, sprite_sheet
 from .traits import STYLE_NOTE, TRAITS
 from . import segment as seg_mod
@@ -25,7 +25,7 @@ SPRITE_CELL = 40
 
 def _index_fingerprint() -> str:
     payload = {
-        "model": DEFAULT_MODEL,
+        "model": MODEL,
         "style": STYLE_NOTE,
         "traits": [(t.key, t.question) for t in TRAITS],
         "seg": (seg_mod.RED_MIN, seg_mod.RED_OVER_GREEN, seg_mod.DILATE, seg_mod.MIN_AREA),
