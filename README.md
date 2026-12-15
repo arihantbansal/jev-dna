@@ -74,9 +74,9 @@ Separately observed during development (not committed as traces): a 2-request dr
                     Akinator: argmax_j IG(j) = H(C) − E_a[H(C|a_j)]  → Bayes update, entropy collapse
                     verify:   1 choice (top-k + none) + k companion nouls → accept | abstain
   atlas.py          t-SNE on DNA logits (PCA init) + k-means cluster labels → data/atlas.json
-  demo.py / cli.py  record traces → data/demo_traces.json → web/data.js
-  serve.py          static files + POST /api/dna, /api/verify (live only when TYPESAFE_API_KEY is set)
-  web/              canvas app: wall ↔ atlas morph, DNA slider editor, 4 modes, all math re-implemented in JS
+  demo.py / cli.py  record traces → data/demo_traces.json
+  serve.py          web/dist/ + POST /api/dna, /api/verify (live only when TYPESAFE_API_KEY is set)
+  web/              Astro app importing data/*.json directly: wall ↔ atlas morph, trait sliders, 4 modes, math mirrored in TS
 ```
 
 Probabilities are floored at 0.02 so a single overconfident trait can't veto a glyph. A `noul` near 0.5 contributes almost nothing to a match.
@@ -84,23 +84,26 @@ Probabilities are floored at 0.02 so a single overconfident trait can't veto a g
 ## Web app
 
 ```bash
-open web/index.html                 # 100% offline: replays the recorded live traces from data/
-uv run jev-dna serve                # http://127.0.0.1:8765, offline replay
-TYPESAFE_API_KEY=… uv run jev-dna serve   # same app, live Jev for logo, text, sketch and verification
+cd web && pnpm install && pnpm build && cd ..   # type-checks, then builds web/dist/ from data/*.json
+uv run jev-dna serve                            # http://127.0.0.1:8765, offline replay of the recorded traces
+TYPESAFE_API_KEY=… uv run jev-dna serve         # same app, live Jev for logo, text, sketch and verification
+cd web && pnpm dev                              # http://localhost:4321, offline replay with hot reload
 ```
 
-- **Puzzle wall ↔ Semantic atlas:** all 1,458 real cropped glyphs fly from their wall coordinates into t-SNE clusters computed only from the 16 DNA probabilities. Clusters are labelled by their most over-represented trait. Hover to see rank and log-likelihood; click to compare a glyph's DNA.
-- **Visual DNA editor:** 16 sliders hold the query vector, and a cyan marker shows the selected glyph's DNA. Dragging a slider re-ranks the whole wall (0.3–0.4 ms in headless Chrome).
-- **Logo match:** the decoupled query, a proof panel (rank, margin, likelihood ratio, posterior, entropy, tokens, cost, latency), and the recorded accept and abstain verifications. Live mode adds a verify button for the current top-5.
+The app imports `data/dna_index.json`, `data/demo_traces.json`, `data/atlas.json`, `data/sprites.png` and the logo straight from the repo, so there is no generated copy to keep in sync; rebuild after `jev-dna demo` or `jev-dna index`. The initial logo search is rendered at build time, so the first paint already shows the result.
+
+- **Puzzle wall ↔ Semantic atlas:** all 1,458 real cropped glyphs fly from their wall coordinates into t-SNE clusters computed only from the 16 DNA probabilities. Clusters are labelled by their most over-represented trait. Hover to see a glyph's rank; click to compare its DNA.
+- **Visual DNA editor:** 16 sliders hold the query vector, and a pink marker shows the selected glyph's DNA. Dragging a slider re-ranks the whole wall (0.3–0.4 ms in headless Chrome).
+- **Logo match:** the decoupled query, the top match with its rank, posterior and likelihood ratio over the runner-up, the call's tokens, cost and latency, and the recorded accept and abstain verifications. Live mode adds a verify button for the current top-5.
 - **Text:** five recorded queries, plus free text when live.
 - **Sketch:** a pink-on-black pad, plus three recorded doodles that redraw stroke by stroke, then rank.
-- **Akinator:** the target can be the TypeSafe logo, #948, a selected glyph, a random hidden glyph, or you as the witness. The panel shows live entropy, effective candidates (2^H), the expected-IG for the next question, a sparkline and the history. Auto-play is available.
+- **Akinator:** the target can be the TypeSafe logo, #948, a selected glyph, a random hidden glyph, or you as the witness. The panel shows live entropy, effective candidates (2^H), the expected-IG for the next question and the target's rank. Auto-play is available.
 
 ## Reproduce
 
 ```bash
 uv sync
-uv run pytest                                   # 33 tests: segmentation, Bayes scoring, info-gain math,
+uv run pytest                                   # 38 tests: segmentation, Bayes scoring, info-gain math,
                                                 # abstention logic, offline-replay integrity, no-ground-truth check
 uv run python scripts/fetch_assets.py           # verifies asset checksums (restores with --from DIR / --url-base URL)
 uv run jev-dna segment --at 1186 614            # 1458 glyphs; glyph under (1186,614): 948  (scoring only)
@@ -110,7 +113,7 @@ uv run jev-dna akinator --interactive           # you answer: y / py / ? / pn / 
 export TYPESAFE_API_KEY=…                       # live commands below
 uv run jev-dna index --dry-run                  # 1 batch, prints usage (try this before changing --batch)
 uv run jev-dna index                            # all 243 batches (cached; re-runs are free)
-uv run jev-dna demo                             # logo/text/doodle/verify traces + atlas + web bundle
+uv run jev-dna demo                             # logo/text/doodle/verify traces + atlas
 uv run jev-dna text "a hollow circular donut ring"
 uv run jev-dna image path/to/reference.png
 ```
@@ -130,4 +133,4 @@ The key is read only from the `TYPESAFE_API_KEY` environment variable. Nothing i
 | `src/jev_dna/demo.py` | Records the live demo traces |
 | `src/jev_dna/cli.py`, `serve.py` | CLI and zero-dependency HTTP server |
 | `data/` | Live index, traces, atlas, sprites |
-| `web/` | The app (`data.js` is generated by `jev-dna bundle`) |
+| `web/` | Astro app: `src/pages/index.astro`, components in `src/components/`, client logic in `src/lib/` |

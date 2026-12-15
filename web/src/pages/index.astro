@@ -1,0 +1,269 @@
+---
+import "../styles/global.css";
+import GuessPanel from "../components/GuessPanel.astro";
+import LogoPanel from "../components/LogoPanel.astro";
+import Segmented from "../components/Segmented.astro";
+import SketchPanel from "../components/SketchPanel.astro";
+import TextPanel from "../components/TextPanel.astro";
+import VerifyBlock from "../components/VerifyBlock.astro";
+import { COLS, LOGO_GLYPH, N, ROWS, TRAITS, VERIFICATIONS, spritesUrl, traces } from "../lib/data";
+import { count, fixed, ordinal, pct, searchSummary, spriteCell, usageNote } from "../lib/format";
+import { ablate, rankAll, rankOf, loglik } from "../lib/math";
+
+// Render the initial (recorded logo) search at build time so the first paint already shows it.
+const initial = rankAll(traces.logo.dna);
+const matches = initial.order.slice(0, 12);
+const ablatedRank = rankOf(loglik(ablate(traces.logo.dna)), LOGO_GLYPH);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jev DNA</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div class="page" style={`--sprites:url('${spritesUrl}');--cols:${COLS};--rows:${ROWS}`}>
+      <header class="head">
+        <div>
+          <h1>Jev DNA</h1>
+          <p class="sub">Search {count(N)} glyphs by image, description or sketch.</p>
+        </div>
+        <div class="status">
+          <span class="status-title offline-only">Recorded examples</span>
+          <span class="caption offline-only">Custom searches require a live connection.</span>
+          <span class="status-title live-only">Live connection</span>
+          <span class="caption live-only">Searches run on Jev as you make them.</span>
+        </div>
+      </header>
+
+      <main class="layout">
+        <div class="bar bar-view">
+          <Segmented name="view" label="View" options={[["wall", "Wall"], ["atlas", "Atlas"]]} />
+          <span class="caption hint-wall">Click a glyph to compare its traits.</span>
+          <span class="caption hint-atlas">Arranged by trait similarity, not pixels.</span>
+        </div>
+
+        <div class="bar bar-search">
+          <Segmented name="mode" label="Search" fill options={[["logo", "Logo"], ["text", "Text"], ["sketch", "Sketch"], ["aki", "Guess"]]} />
+        </div>
+
+        <section class="stage" aria-label="Glyph wall">
+          <canvas id="stage-canvas" aria-label={`${count(N)} glyphs. Click one to compare its traits.`}></canvas>
+          <div class="tooltip" id="tooltip" hidden></div>
+        </section>
+
+        <aside class="rail">
+          <div class="modes">
+            <LogoPanel result={searchSummary(initial, "logo", false)} top={initial.order[0]} />
+            <TextPanel />
+            <SketchPanel />
+            <GuessPanel />
+          </div>
+
+          <section class="matches">
+            <div class="sec-head">
+              <h2 id="matches-title">Top matches</h2>
+              <button type="button" class="text-btn" id="matches-more" aria-pressed="false">Show all 12</button>
+            </div>
+            <div class="grid" id="matches">
+              {matches.map((id, r) => (
+                <button type="button" class:list={["match", { lead: r === 0 }]} data-id={id} aria-label={`Glyph ${id}, ${ordinal(r + 1).toLowerCase()}, ${pct(initial.post[id])}`}>
+                  <span class="thumb" data-glyph={id} style={spriteCell(id)} title={`#${id}`}></span>
+                  <span class="match-cap"><span class="id">#{id}</span><span class="pct">{pct(initial.post[id])}</span></span>
+                </button>
+              ))}
+            </div>
+            <p class="caption" id="matches-empty" hidden>Answer a question to rank candidates.</p>
+          </section>
+
+          <details class="method">
+            <summary>Verification &amp; methodology</summary>
+            <div class="method-body">
+              <div class="verify-list">
+                {VERIFICATIONS.map(([title, v]) => <VerifyBlock title={title} v={v} />)}
+                <VerifyBlock id="verify-live-result" />
+                <p class="caption" id="verify-error"></p>
+              </div>
+              <p class="caption">These recorded checks ran on the unedited logo search. Edited rankings are not re-verified.</p>
+              <button type="button" class="btn live-only" id="verify-live">Verify top 5 live</button>
+              <p>With the six logo-shaped traits set to 0.50, #{LOGO_GLYPH} still ranks {ordinal(ablatedRank).toLowerCase()} of {count(N)}.</p>
+              <p class="caption">Ranking probabilities assume independent traits and are uncalibrated.</p>
+              <p class="caption" id="method-note">{usageNote(traces.logo.usage)}</p>
+            </div>
+          </details>
+        </aside>
+
+        <section class="traits">
+          <div class="traits-head">
+            <div>
+              <h2>Visual traits</h2>
+              <p class="caption" id="traits-caption">Adjust a trait to reorder the matches.</p>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn" id="dna-reset">Reset traits</button>
+              <button type="button" class="btn" id="ablate">Test 6-trait ablation</button>
+            </div>
+          </div>
+          <div class="trait-grid" id="dna-grid">
+            {TRAITS.map((t, j) => (
+              <div class="trait" title={t.question.replace("{x}", "the glyph")}>
+                <span class="name">{t.label}</span>
+                <div class="slider" style={`--v:${traces.logo.dna[j]}`}>
+                  <i class="mark"></i>
+                  <input type="range" min="0" max="100" step="1" autocomplete="off" value={Math.round(traces.logo.dna[j] * 100)} aria-label={t.label} />
+                </div>
+                <span class="val">{fixed(traces.logo.dna[j], 2)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      import "../lib/app";
+    </script>
+  </body>
+</html>
+
+<style>
+  .page { max-width: 1440px; margin: 0 auto; padding: 0 40px 48px; }
+  .head {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    flex-wrap: wrap; gap: 8px 24px;
+    padding: 20px 0 16px;
+  }
+  h1 { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.04em; }
+  h2 { font-size: 16px; line-height: 22px; font-weight: 550; }
+  .sub { margin-top: 2px; color: var(--secondary); }
+  .status { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+  .status-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--secondary); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 344px;
+    grid-template-areas: "view search" "stage rail" "traits traits";
+    column-gap: 28px;
+    align-items: start;
+  }
+  .bar { display: flex; align-items: center; gap: 16px; height: 36px; margin-bottom: 12px; min-width: 0; }
+  .bar-view { grid-area: view; }
+  .bar-search { grid-area: search; }
+  .rail { grid-area: rail; display: flex; flex-direction: column; gap: 32px; min-width: 0; }
+  .hint-atlas, :global(:root:has([name="view"][value="atlas"]:checked)) .hint-wall { display: none; }
+  :global(:root:has([name="view"][value="atlas"]:checked)) .hint-atlas { display: inline; }
+
+  /* ---------------------------------------------------------------- stage */
+  .stage {
+    grid-area: stage; position: relative; aspect-ratio: 1671 / 941; overflow: hidden;
+    background: var(--artwork); border: 1px solid var(--line); border-radius: 12px;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .tooltip {
+    position: absolute; top: 0; left: 0; pointer-events: none; white-space: nowrap;
+    padding: 4px 8px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line);
+    font-size: 12px; line-height: 18px;
+  }
+
+  /* ---------------------------------------------------------------- matches */
+  .sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; }
+  .grid:not(.all) > :nth-child(n + 9) { display: none; }
+  .match {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+    transition: transform var(--press) ease;
+  }
+  .match:active { transform: scale(0.98); }
+  .match .thumb {
+    width: 100%; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 6px;
+    transition: border-color var(--hover-t) ease;
+  }
+  .match:hover .thumb, .match.hover .thumb { border-color: var(--line-strong); }
+  .match.lead .thumb { border-color: var(--text); }
+  .match.sel .thumb { border-color: var(--accent); }
+  .match-cap { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; line-height: 18px; }
+  .pct { color: var(--muted); }
+
+  /* ---------------------------------------------------------------- verification */
+  .method { border-top: 1px solid var(--line); }
+  summary {
+    display: flex; justify-content: space-between; align-items: center; height: 44px; cursor: pointer; list-style: none;
+    font-size: 13px; line-height: 18px; font-weight: 500; color: var(--secondary);
+    transition: color var(--hover-t) ease;
+  }
+  summary:hover { color: var(--text); }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: ""; width: 6px; height: 6px; margin-right: 4px;
+    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg); transition: transform var(--state) var(--ease);
+  }
+  .method[open] summary::after { transform: translateY(1px) rotate(225deg); }
+  .method-body { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 4px 0 8px; }
+  .verify-list { display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---------------------------------------------------------------- traits */
+  .traits { grid-area: traits; margin-top: 48px; }
+  .traits-head {
+    display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px;
+    margin-bottom: 16px;
+  }
+  .trait-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, 36px);
+    grid-auto-flow: column; column-gap: 48px;
+  }
+  .trait { display: grid; grid-template-columns: 140px minmax(0, 1fr) 36px; align-items: center; gap: 16px; height: 36px; }
+  .name { font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--state) ease; }
+  :global(:root:has([name="mode"][value="aki"]:checked)) .trait:not(.asked) .name { color: var(--muted); }
+  .val { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--secondary); text-align: right; }
+
+  /* Track and fill are drawn from --v (the slider value) inset by the thumb radius; .mark sits at --mark. */
+  .slider { position: relative; height: 36px; --inset: 7px; --span: calc(100% - 2 * var(--inset)); }
+  .slider::before, .slider::after {
+    content: ""; position: absolute; left: var(--inset); top: 16px; height: 4px; pointer-events: none;
+  }
+  .slider::before { width: var(--span); border-radius: 2px; background: var(--raised); }
+  .slider::after { width: calc(var(--span) * var(--v)); border-radius: 2px 0 0 2px; background: var(--text); }
+  .mark {
+    display: none; position: absolute; z-index: 1; top: 11px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px;
+    left: calc(var(--inset) + var(--span) * var(--mark, 0)); pointer-events: none;
+    background: var(--accent); transition: left var(--state) var(--ease);
+  }
+  .comparing .mark { display: block; }
+  input[type="range"] {
+    position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; cursor: pointer;
+    -webkit-appearance: none; appearance: none; background: transparent;
+  }
+  input::-webkit-slider-runnable-track { height: 36px; background: transparent; }
+  input::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: 11px; border-radius: 50%;
+    background: var(--text); border: 2px solid var(--canvas); transition: transform var(--press) ease;
+  }
+  input:active::-webkit-slider-thumb { transform: scale(1.1); }
+  input::-moz-range-track { height: 36px; background: transparent; }
+  input::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--text); border: 2px solid var(--canvas); }
+
+  /* ---------------------------------------------------------------- stacked layout */
+  @media (max-width: 999px) {
+    .layout { display: flex; flex-direction: column; align-items: stretch; gap: 24px; }
+    .rail { display: contents; }
+    .bar { margin-bottom: 0; }
+    .bar-search { order: 1; }
+    .modes { order: 2; }
+    .bar-view { order: 3; }
+    .stage { order: 4; margin-top: -12px; }
+    .matches { order: 5; }
+    .traits { order: 6; margin-top: 24px; }
+    .method { order: 7; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 0 16px 32px; }
+    .status { align-items: flex-start; text-align: left; }
+    .trait-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
+    .trait { grid-template-columns: 120px minmax(0, 1fr) 36px; gap: 12px; }
+  }
+</style>

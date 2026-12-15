@@ -20,6 +20,8 @@ RED_OVER_GREEN = 40
 DILATE = 2
 MIN_AREA = 30
 JEV_MIN_SIDE = 280
+JEV_MAX_SIDE = 1568
+MAX_DECODED_SIDE = 4096
 
 
 @dataclass(frozen=True)
@@ -31,10 +33,6 @@ class Glyph:
     y1: int  # exclusive
     area: int
 
-    @property
-    def center(self) -> tuple[float, float]:
-        return ((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2)
-
     def bbox(self) -> list[int]:
         return [self.x0, self.y0, self.x1 - self.x0, self.y1 - self.y0]
 
@@ -43,7 +41,6 @@ class Glyph:
 class Segmentation:
     image: np.ndarray  # H x W x 3 uint8
     labels: np.ndarray  # H x W int32, component label per pixel (dilated mask)
-    mask: np.ndarray  # H x W bool, raw pink mask
     glyphs: list[Glyph]
     label_of: list[int]  # glyph id -> label value in `labels`
 
@@ -76,6 +73,30 @@ def png_bytes(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def jev_png(raw: bytes) -> bytes:
+    """Any user image -> RGB PNG with both sides in [JEV_MIN_SIDE, JEV_MAX_SIDE], aspect ratio kept."""
+    img = Image.open(io.BytesIO(raw))
+    w, h = img.size
+    if w <= 0 or h <= 0 or max(w, h) > MAX_DECODED_SIDE:
+        raise ValueError(f"image dimensions {w}x{h} exceed safe bounds")
+    img = img.convert("RGB")
+    # Downscale first so extreme aspect ratios never blow up before bounding
+    if max(img.size) > JEV_MAX_SIDE:
+        img.thumbnail((JEV_MAX_SIDE, JEV_MAX_SIDE), Image.Resampling.LANCZOS)
+    # Upscale small images only while keeping the long edge <= JEV_MAX_SIDE
+    scale = min(JEV_MIN_SIDE / min(img.size), JEV_MAX_SIDE / max(img.size))
+    if scale > 1.0:
+        img = img.resize((min(JEV_MAX_SIDE, round(img.width * scale)), min(JEV_MAX_SIDE, round(img.height * scale))),
+                         Image.Resampling.LANCZOS)
+    # Pad what is still too narrow onto black
+    if min(img.size) < JEV_MIN_SIDE:
+        pw, ph = max(JEV_MIN_SIDE, img.width), max(JEV_MIN_SIDE, img.height)
+        canvas = Image.new("RGB", (pw, ph), (0, 0, 0))
+        canvas.paste(img, ((pw - img.width) // 2, (ph - img.height) // 2))
+        img = canvas
+    return png_bytes(img)
+
+
 def pink_mask(rgb: np.ndarray) -> np.ndarray:
     r, g = rgb[..., 0].astype(int), rgb[..., 1].astype(int)
     return (r > RED_MIN) & (r > g + RED_OVER_GREEN)
@@ -96,7 +117,7 @@ def segment(path: Path) -> Segmentation:
         ys, xs = slices[lab - 1]
         glyphs.append(Glyph(len(glyphs), xs.start, ys.start, xs.stop, ys.stop, area))
         label_of.append(lab)
-    return Segmentation(rgb, labels.astype(np.int32), mask, glyphs, label_of)
+    return Segmentation(rgb, labels.astype(np.int32), glyphs, label_of)
 
 
 def glyph_at(seg: Segmentation, x: int, y: int) -> int | None:

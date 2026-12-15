@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from pathlib import Path
+import math
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -16,8 +16,8 @@ from PIL import Image, ImageDraw
 from . import ASSETS, DATA
 from .atlas import atlas
 from .client import JevClient, Request, dna_request_image, dna_request_text, parse_dna
-from .search import Index, likelihood_ratio, play, rank, verdict, verify_request
-from .segment import segment
+from .search import Index, play, rank, verdict, verify_request
+from .segment import png_bytes, segment
 
 TRUE_GLYPH = 948  # ground truth for scoring only: never an input to search, ranking or the Akinator
 
@@ -61,13 +61,6 @@ def render_doodle(doodle: dict, side: int = SKETCH_SIDE) -> Image.Image:
     return img
 
 
-def _png(img: Image.Image) -> bytes:
-    import io
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
-
-
 def _req_fingerprint(req: Request) -> str:
     payload = {"state": req.state, "questions": req.questions, "assets": req.assets}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
@@ -107,7 +100,7 @@ async def _record(idx: Index) -> dict:
     logo_png = (ASSETS / "typesafe_logo.png").read_bytes()
     jobs = {"logo": lambda: dna_request_image(logo_png)}
     jobs |= {f"text_{k}": (lambda t=t: dna_request_text(t)) for k, t in TEXT_QUERIES.items()}
-    jobs |= {f"doodle_{k}": (lambda d=d: dna_request_image(_png(render_doodle(d)))) for k, d in DOODLES.items()}
+    jobs |= {f"doodle_{k}": (lambda d=d: dna_request_image(png_bytes(render_doodle(d)))) for k, d in DOODLES.items()}
     keys = list(jobs)
     recs = dict(zip(keys, await asyncio.gather(*(_cached(jev, k, jobs[k]) for k in keys))))
 
@@ -127,7 +120,7 @@ async def _record(idx: Index) -> dict:
         await state["client"].__aexit__(None, None, None)
 
     logo = _search_trace(idx, logo_dna, recs["logo"]["usage"], query="assets/typesafe_logo.png")
-    logo["likelihood_ratio_vs_runner_up"] = round(likelihood_ratio(logo["margin_nats"]), 2)
+    logo["likelihood_ratio_vs_runner_up"] = round(math.exp(logo["margin_nats"]), 2)
     logo["posterior_of_true_glyph"] = round(float(with_target.posterior()[TRUE_GLYPH]), 4)
     return {
         "logo": logo,

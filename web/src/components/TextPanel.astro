@@ -1,0 +1,35 @@
+---
+import { TEXT_EXAMPLES } from "../lib/data";
+---
+
+<section class="panel" data-tab="text">
+  <form class="field" id="text-form">
+    <input class="input" id="text-input" type="text" maxlength="300" placeholder="Describe a glyph" autocomplete="off" aria-label="Description" />
+    <button class="btn primary" type="submit">Search</button>
+  </form>
+  <div class="chips" id="text-chips">
+    {TEXT_EXAMPLES.map((t) => (
+      <button type="button" class="chip" data-key={t.key} title={t.query} aria-pressed="false">{t.label}</button>
+    ))}
+  </div>
+  <div class="outcome">
+    <div class="tile"><div class="thumb" id="text-win"></div></div>
+    <div class="result" id="text-result"><span class="result-id"></span><span class="result-rank"></span><span class="caption"></span></div>
+  </div>
+  <p class="caption" id="text-msg"></p>
+</section>
+
+<style>
+  .field { display: flex; gap: 8px; }
+  .input {
+    flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface);
+    font-size: 13px; line-height: 18px;
+    transition: border-color var(--hover-t) ease;
+  }
+  .input::placeholder { color: var(--muted); }
+  .input:focus { outline: none; border-color: var(--line-strong); }
+  .outcome { display: flex; align-items: center; gap: 16px; }
+  .tile { width: 72px; height: 72px; flex: none; }
+  .thumb { width: 64px; height: 64px; }
+</style>

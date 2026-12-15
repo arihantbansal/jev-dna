@@ -252,7 +252,3 @@ def verdict(answers: dict, candidate_ids: list[int]) -> dict:
         "abstained": not accept,
         "best_noul_glyph": candidate_ids[best],
     }
-
-
-def likelihood_ratio(margin: float) -> float:
-    return math.exp(margin)

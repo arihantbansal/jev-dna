@@ -87,12 +87,27 @@ def test_akinator_trace_matches_engine(idx):
     assert replay[-1]["leader"] == TRACES["logo"]["top"][0]["id"]
 
 
-def test_web_bundle_matches_data_files():
-    js = (REPO_ROOT / "web" / "data.js").read_text()
-    payload = json.loads(js[js.index("=") + 1: js.rstrip().rindex(";")])
-    assert payload["index"] == json.loads((DATA / "dna_index.json").read_text())
-    assert payload["traces"] == TRACES
-    assert len(payload["atlas"]["tsne"]) == 1458
+WEB = REPO_ROOT / "web"
+WEB_DATA = ("dna_index.json", "demo_traces.json", "atlas.json", "sprites.png")
+
+
+def test_web_app_imports_the_committed_data_files_directly():
+    # A copy of data/ under web/ could drift from the recordings; the app must import the originals.
+    data_ts = WEB / "src" / "lib" / "data.ts"
+    imports = re.findall(r'from "([^"?]+)', data_ts.read_text())
+    resolved = {(data_ts.parent / p).resolve() for p in imports}
+    assert {DATA / name for name in WEB_DATA} <= resolved
+    copies = [p for p in WEB.rglob("*") if p.name in WEB_DATA and not {"node_modules", "dist"} & set(p.parts)]
+    assert copies == []
+
+
+@pytest.mark.skipif(not (WEB / "dist" / "index.html").exists(), reason="web/dist/ not built: cd web && pnpm build")
+def test_built_site_shows_the_recorded_logo_search():
+    html = (WEB / "dist" / "index.html").read_text()
+    shown = [int(i) for i in re.findall(r'data-id="(\d+)"', html)]
+    assert shown == [t["id"] for t in TRACES["logo"]["top"]]
+    sprites = list((WEB / "dist" / "_astro").glob("sprites*.png"))
+    assert [p.read_bytes() for p in sprites] == [(DATA / "sprites.png").read_bytes()]
 
 
 def test_solver_modules_never_mention_ground_truth():

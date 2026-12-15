@@ -1,0 +1,37 @@
+---
+import { DOODLE_EXAMPLES } from "../lib/data";
+---
+
+<section class="panel" data-tab="sketch">
+  <div class="sketch-row">
+    <canvas id="sketch" width="320" height="320" aria-label="Sketch pad"></canvas>
+    <div class="side">
+      <div class="tile"><div class="thumb" id="sketch-win"></div></div>
+      <div class="result" id="sketch-result"><span class="result-id"></span><span class="result-rank"></span><span class="caption"></span></div>
+    </div>
+  </div>
+  <div class="actions">
+    <button type="button" class="btn" id="sketch-clear">Clear</button>
+    <button type="button" class="btn primary" id="sketch-go">Search</button>
+  </div>
+  <div class="chips" id="doodle-chips">
+    {DOODLE_EXAMPLES.map((d) => (
+      <button type="button" class="chip" data-key={d.key} aria-pressed="false">{d.label}</button>
+    ))}
+  </div>
+  <p class="caption" id="sketch-msg"></p>
+</section>
+
+<style>
+  .sketch-row { display: flex; gap: 16px; align-items: flex-start; }
+  #sketch {
+    width: 200px; height: 200px; flex: none; touch-action: none; cursor: crosshair;
+    background: var(--artwork); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .tile { width: 72px; height: 72px; }
+  .thumb { width: 64px; height: 64px; }
+  @media (max-width: 640px) {
+    #sketch { width: 180px; height: 180px; }
+  }
+</style>

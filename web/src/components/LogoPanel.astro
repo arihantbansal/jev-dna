@@ -1,0 +1,42 @@
+---
+import { logoUrl } from "../lib/data";
+import { spriteCell } from "../lib/format";
+
+interface Props {
+  result: [id: string, rank: string, caption: string];
+  top: number;
+}
+const { result, top } = Astro.props;
+---
+
+<section class="panel" data-tab="logo">
+  <div class="pair">
+    <figure>
+      <div class="tile"><img src={logoUrl} width="96" height="96" alt="Reference logo" /></div>
+      <figcaption class="caption">Reference</figcaption>
+    </figure>
+    <figure>
+      <div class="tile"><div class="thumb win" id="logo-win" data-glyph={top} style={spriteCell(top)}></div></div>
+      <figcaption class="caption">Top match</figcaption>
+    </figure>
+  </div>
+  <div class="result" id="logo-result">
+    <span class="result-id">{result[0]}</span>
+    <span class="result-rank">{result[1]}</span>
+    <span class="caption">{result[2]}</span>
+  </div>
+  <div class="actions">
+    <button type="button" class="btn primary" id="logo-replay">Replay search</button>
+    <button type="button" class="btn live-only" id="logo-live">Search live</button>
+  </div>
+  <p class="caption">Jev assessed the reference and wall separately.</p>
+  <p class="caption" id="logo-msg"></p>
+</section>
+
+<style>
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  figure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .tile { height: 120px; }
+  img { width: 96px; height: 96px; object-fit: contain; }
+  .win { width: 96px; height: 96px; }
+</style>

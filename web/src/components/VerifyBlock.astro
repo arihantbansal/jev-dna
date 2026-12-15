@@ -1,0 +1,37 @@
+---
+import type { Verification } from "../lib/data";
+import { describeVerification, spriteCell } from "../lib/format";
+
+interface Props {
+  title?: string;
+  v?: Verification;
+  id?: string;
+}
+const { title = "", v, id } = Astro.props;
+const text = v ? describeVerification(title, v) : { heading: "", detail: "" };
+const thumbs = v?.candidates ?? [null, null, null, null, null];
+---
+
+<div class="verify" id={id} hidden={!v}>
+  <p class="title">{text.heading}</p>
+  <p class="detail">{text.detail}</p>
+  <div class="thumbs">
+    {thumbs.map((g) => (
+      <div
+        class:list={["thumb", { chosen: g !== null && g === v?.accepted_glyph }]}
+        data-glyph={g ?? undefined}
+        style={g === null ? undefined : spriteCell(g)}
+        title={g === null ? undefined : `#${g}`}
+      ></div>
+    ))}
+  </div>
+</div>
+
+<style>
+  .verify { display: flex; flex-direction: column; gap: 2px; }
+  .title { font-size: 13px; line-height: 18px; font-weight: 500; }
+  .detail { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--secondary); }
+  .thumbs { display: flex; gap: 4px; margin-top: 6px; }
+  .thumb { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; }
+  .thumb.chosen { border-color: var(--text); }
+</style>

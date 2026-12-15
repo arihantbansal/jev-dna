@@ -1,0 +1,38 @@
+---
+import Segmented from "./Segmented.astro";
+
+const TARGETS = [["logo", "Logo"], ["948", "#948"], ["selected", "Selected"], ["random", "Random"], ["human", "You"]] as const;
+const ANSWERS = [["Yes", 1], ["Probably", 0.75], ["Unsure", 0.5], ["Probably not", 0.25], ["No", 0]] as const;
+---
+
+<section class="panel" data-tab="aki" id="guess">
+  <p>Pick a glyph. Answer up to 16 questions.</p>
+  <Segmented name="target" label="Hidden glyph" options={TARGETS} fill />
+  <div class="result">
+    <span class="result-id" id="aki-bits"></span>
+    <span class="result-rank" id="aki-meta"></span>
+  </div>
+  <div class="question">
+    <span class="caption" id="aki-step"></span>
+    <p id="aki-text"></p>
+    <span class="caption" id="aki-note"></span>
+  </div>
+  <div class="answers" id="aki-witness">
+    <button type="button" class="btn primary" data-act="ask">Ask</button>
+    <button type="button" class="btn" data-act="auto">Auto-play</button>
+    <button type="button" class="btn" data-act="restart">Restart</button>
+  </div>
+  <div class="answers" id="aki-human">
+    {ANSWERS.map(([label, value]) => <button type="button" class="btn" data-act="answer" data-value={value}>{label}</button>)}
+    <button type="button" class="btn" data-act="restart">Restart</button>
+  </div>
+  <div class="answers" id="aki-done">
+    <button type="button" class="btn" data-act="restart">Restart</button>
+  </div>
+</section>
+
+<style>
+  .question { display: flex; flex-direction: column; gap: 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .btn { padding: 0 8px; }
+</style>

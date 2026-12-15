@@ -112,6 +112,14 @@ class JevClient:
         raise AssertionError("unreachable")
 
 
+def ask_once(req: Request) -> Response:
+    """Send one request from synchronous code (CLI commands, HTTP handler threads)."""
+    async def run() -> Response:
+        async with JevClient(concurrency=1) as jev:
+            return await jev.ask(req)
+    return asyncio.run(run())
+
+
 def image_asset(png: bytes) -> tuple[str, dict]:
     ref = f"img-{uuid.uuid4()}"
     return ref, {"type": "image", "format": "png", "data_base64": base64.b64encode(png).decode("ascii")}

@@ -5,7 +5,7 @@ import json
 from PIL import Image
 
 from jev_dna.search import verdict, verify_request
-from jev_dna.serve import PUBLIC_FILES, _decode_png, _norm_path
+from jev_dna.serve import _decode_png, public_file
 
 
 def _answers(choice, nouls, probs=None):
@@ -47,11 +47,21 @@ def test_decode_png_handles_extreme_aspect_ratios_within_jev_bounds():
     assert 280 <= min(out.size) and max(out.size) <= 1568
 
 
-def test_server_public_allowlist_blocks_sensitive_paths():
-    assert _norm_path("/web/index.html") in PUBLIC_FILES
-    assert _norm_path("/.git/config") not in PUBLIC_FILES
-    assert _norm_path("/data/cache/b6_0000.json") not in PUBLIC_FILES
-    assert _norm_path("/web/../.env") not in PUBLIC_FILES
+def test_server_serves_only_regular_files_inside_the_built_site(tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "_astro").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html>")
+    (dist / "_astro" / "app.js").write_text("")
+    (dist / ".hidden").write_text("")
+    (tmp_path / ".env").write_text("TYPESAFE_API_KEY=secret")
+    (tmp_path / "outside.txt").write_text("")
+    (dist / "escape").symlink_to(tmp_path / "outside.txt")
+
+    assert public_file("/", dist) == "/index.html"
+    assert public_file("/_astro/app.js?v=1", dist) == "/_astro/app.js"
+    for blocked in ("/_astro", "/.hidden", "/../.env", "/%2e%2e/.env", "/_astro/../../outside.txt", "/escape",
+                    "/.git/config", "/data/cache/b6_0000.json", "/missing.html"):
+        assert public_file(blocked, dist) is None, blocked
 
 
 def test_verify_request_references_every_asset_and_offers_none():
