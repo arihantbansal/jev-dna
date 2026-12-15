@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JevDNA</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo-dot"></span>
+    <div>
+      <h1>JevDNA</h1>
+      <p class="tag">Zero-embedding visual search &amp; an information-theoretic Akinator, built from 16 calibrated Jev nouls per glyph</p>
+    </div>
+  </div>
+  <div class="status">
+    <span id="mode-badge" class="badge">checking…</span>
+  </div>
+</header>
+
+<section class="stats" id="stats"></section>
+
+<main class="layout">
+  <section class="stage-wrap">
+    <div class="stage-bar">
+      <div class="seg" role="tablist" aria-label="View">
+        <button id="view-wall" class="on">Puzzle wall</button>
+        <button id="view-atlas">Semantic atlas</button>
+      </div>
+      <span class="hint" id="stage-hint">1,458 real glyphs. Click one to inspect its DNA.</span>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="stage-canvas"></canvas>
+      <div class="tooltip" id="tooltip" hidden></div>
+    </div>
+
+    <section class="dna card">
+      <div class="dna-head">
+        <h2>Visual DNA</h2>
+        <span class="sub" id="dna-sub">Query vector (sliders) vs. selected glyph (marker). Drag any slider: the wall re-ranks instantly.</span>
+        <span class="timing" id="rank-timing"></span>
+        <button class="ghost small" id="dna-reset">Reset</button>
+      </div>
+      <div class="dna-grid" id="dna-grid"></div>
+    </section>
+  </section>
+
+  <aside class="panel">
+    <nav class="tabs" role="tablist">
+      <button data-tab="logo" class="on">Logo match</button>
+      <button data-tab="text">Text</button>
+      <button data-tab="sketch">Sketch</button>
+      <button data-tab="aki">Akinator</button>
+    </nav>
+
+    <div class="tab" id="tab-logo">
+      <div class="pipeline card">
+        <div class="pipe-col">
+          <img src="../assets/typesafe_logo.png" alt="TypeSafe logo reference" class="ref-img">
+          <span>Reference only</span>
+        </div>
+        <div class="pipe-arrow">→ 16 nouls<br><small>1 Jev call</small></div>
+        <div class="pipe-col"><div class="mini-dna" id="logo-mini"></div><span>Logo DNA</span></div>
+        <div class="pipe-arrow">× 1,458<br><small>Bayes, offline</small></div>
+      </div>
+      <p class="note"><b>Zero shared view.</b> The reference logo and the wall glyphs were never in the same Jev request. The wall was indexed beforehand without the logo, and the logo query never includes the wall.</p>
+      <div class="row">
+        <button id="logo-replay" class="primary">Replay recorded query</button>
+        <button id="logo-live" class="ghost live-only">Run live</button>
+      </div>
+      <div class="proof card" id="logo-proof"></div>
+      <div class="card">
+        <h3>Step 2 (optional): verify or abstain</h3>
+        <p class="note">This step uses 1 request with 1 <code>choice</code> over the top‑5 crops (plus an explicit <i>none</i> option) and 5 companion <code>noul</code>s asking whether each crop is the same design. Here Jev sees the reference next to five isolated crops. It never sees the wall.</p>
+        <div id="verify-box"></div>
+        <button id="verify-live" class="ghost live-only small">Verify current top‑5 live</button>
+      </div>
+      <h3 class="results-h">Top matches</h3>
+      <div class="results" id="logo-results"></div>
+    </div>
+
+    <div class="tab" id="tab-text" hidden>
+      <p class="note">Type a description. One Jev call turns the English into the same 16 traits, and the wall is ranked with no image involved.</p>
+      <form id="text-form" class="row">
+        <input id="text-input" type="text" maxlength="300" placeholder="e.g. a hollow circular donut ring" autocomplete="off">
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <div class="chips" id="text-chips"></div>
+      <div class="proof card" id="text-proof"></div>
+      <h3 class="results-h">Top matches</h3>
+      <div class="results" id="text-results"></div>
+    </div>
+
+    <div class="tab" id="tab-sketch" hidden>
+      <p class="note">Draw a glyph. Your sketch is sent as one image in one Jev call and gets its own DNA. Three doodles below were recorded live, so they replay offline too.</p>
+      <div class="sketch-wrap">
+        <canvas id="sketch" width="320" height="320"></canvas>
+      </div>
+      <div class="row">
+        <button id="sketch-clear" class="ghost">Clear</button>
+        <button id="sketch-go" class="primary">Search sketch</button>
+      </div>
+      <div class="chips" id="doodle-chips"></div>
+      <div class="proof card" id="sketch-proof"></div>
+      <h3 class="results-h">Top matches</h3>
+      <div class="results" id="sketch-results"></div>
+    </div>
+
+    <div class="tab" id="tab-aki" hidden>
+      <p class="note">Each turn asks the trait with the highest <b>expected information gain</b> <span class="math">IG(q) = H(C) − E<sub>a</sub>[H(C | a)]</span> under the current Bayesian posterior over all 1,458 glyphs.</p>
+      <div class="row wrap">
+        <label class="sel">Hidden target
+          <select id="aki-target">
+            <option value="logo">TypeSafe logo (witness = logo DNA)</option>
+            <option value="948">Glyph #948 (its own DNA)</option>
+            <option value="selected">Glyph selected on the stage</option>
+            <option value="random">Random glyph</option>
+            <option value="human">Me: I'll answer</option>
+          </select>
+        </label>
+        <button id="aki-new" class="ghost small">New game</button>
+      </div>
+      <div class="entropy card">
+        <div class="ent-top"><span id="aki-bits" class="big">10.51</span><span class="unit">bits</span>
+          <span class="ent-meta" id="aki-meta"></span></div>
+        <div class="ent-bar"><div id="aki-fill"></div></div>
+        <svg id="aki-spark" viewBox="0 0 320 70" preserveAspectRatio="none" aria-label="Entropy per question"></svg>
+      </div>
+      <div class="question card" id="aki-q"></div>
+      <div class="row" id="aki-controls"></div>
+      <ol class="history" id="aki-history"></ol>
+    </div>
+  </aside>
+</main>
+
+<section class="how card">
+  <h2>How it works</h2>
+  <div class="how-grid">
+    <div><b>1 · Segment.</b> Pink mask, 2‑px dilation, connected components: 1,458 glyphs. No templates and no hole counting.</div>
+    <div><b>2 · Index.</b> 6 glyph crops per request × 16 trait nouls = 96 judgments per call, 243 calls. Each glyph becomes a 16‑dim vector of calibrated probabilities.</div>
+    <div><b>3 · Query.</b> Any modality (image, English, sketch) costs 1 call for 16 nouls. Matching is exact Bayes: <span class="math">log L<sub>i</sub> = Σ<sub>j</sub> log(q<sub>j</sub>p<sub>ij</sub> + (1−q<sub>j</sub>)(1−p<sub>ij</sub>))</span>.</div>
+    <div><b>4 · Explore.</b> The atlas is t‑SNE on the DNA logits only, with no pixel features. The Akinator greedily maximises expected information gain.</div>
+  </div>
+</section>
+<footer class="foot">The ground-truth coordinate of the logo glyph is used only to score results, never as solver input. Data: <code>data/dna_index.json</code>, <code>data/demo_traces.json</code>.</footer>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
