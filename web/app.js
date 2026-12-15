@@ -1,5 +1,5 @@
 "use strict";
-// JevDNA web app. All ranking / information-gain math mirrors src/jev_dna/search.py.
+// Jev DNA web app. All ranking / information-gain math mirrors src/jev_dna/search.py.
 
 const D = window.JEVDNA;
 const META = D.index.meta;
@@ -9,15 +9,42 @@ const TRAITS = META.traits;
 const NT = TRAITS.length;
 const TR = D.traces;
 const ATLAS = D.atlas;
-const LOGO_GLYPH = 948; // ground truth for the proof panel only; never a solver input
+const LOGO_GLYPH = 948; // ground truth for scoring the logo search only; never a solver input
 const EPS = 0.02;
 const [IMG_W, IMG_H] = META.image_size;
 const CELL = META.sprites.cell;
 const COLS = META.sprites.cols;
+const ROWS = Math.ceil(N / COLS);
+const SPRITE_URL = "../" + META.sprites.path;
 const H0 = Math.log2(N);
+const NF = N.toLocaleString("en-US");
+const REST_ALPHA = 0.45;
+const ABLATED = ["is_3d_isometric", "taller_than_wide", "wireframe_hollow", "interlocking_stacked", "letter_like", "multiple_windows"]
+  .map((k) => TRAITS.findIndex((t) => t.key === k));
+const TEXT_LABELS = { typesafe: "TypeSafe logo", cube: "Isometric cube", flower: "Four-petal flower", donut: "Donut ring", star: "Star" };
+const DOODLE_LABELS = { iso_s: "Isometric S", clover: "Flower", ring: "Donut" };
 const $ = (id) => document.getElementById(id);
 const fmt = (x, d = 3) => Number(x).toFixed(d);
 const clip = (p) => Math.min(1 - EPS, Math.max(EPS, p));
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const reduced = () => reducedMotion.matches;
+
+// cubic-bezier(0.32, 0.72, 0, 1), the same curve as --ease
+const EASE = (() => {
+  const [x1, y1, x2, y2] = [0.32, 0.72, 0, 1];
+  const bx = (u) => 3 * x1 * u * (1 - u) ** 2 + 3 * x2 * u * u * (1 - u) + u ** 3;
+  const by = (u) => 3 * y1 * u * (1 - u) ** 2 + 3 * y2 * u * u * (1 - u) + u ** 3;
+  return (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0, hi = 1, u = t;
+    for (let k = 0; k < 24; k++) {
+      u = (lo + hi) / 2;
+      if (bx(u) < t) lo = u; else hi = u;
+    }
+    return by(u);
+  };
+})();
 
 // ------------------------------------------------------------------ math
 const P = new Float64Array(N * NT);
@@ -77,6 +104,16 @@ function bayes(prior, j, a) {
   for (let i = 0; i < N; i++) out[i] /= z;
   return out;
 }
+function ablate(dna) {
+  const q = Float64Array.from(dna);
+  ABLATED.forEach((j) => (q[j] = 0.5));
+  return q;
+}
+function rankOf(scores, i) {
+  let r = 1;
+  for (let k = 0; k < N; k++) if (scores[k] > scores[i]) r++;
+  return r;
+}
 
 // ------------------------------------------------------------------ app state
 const S = {
@@ -92,9 +129,12 @@ const S = {
   rank: new Int32Array(N),
   post: null,
   selected: null,
+  hover: null,
+  showAll: false,
   view: 0,
   morph: 0,
   aki: null,
+  akiMode: "logo",
   reqSeq: 0,
   queryRaf: null,
   doodleRaf: null,
@@ -105,6 +145,61 @@ function cancelPendingAnimations() {
   if (S.queryRaf !== null) { cancelAnimationFrame(S.queryRaf); S.queryRaf = null; }
   if (S.doodleRaf !== null) { cancelAnimationFrame(S.doodleRaf); S.doodleRaf = null; }
 }
+function notice(mode, text) {
+  const el = $(`${mode}-msg`);
+  if (el) el.textContent = text;
+}
+
+// ------------------------------------------------------------------ formatting
+const WORDS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth"];
+function ordinal(n) {
+  if (n <= WORDS.length) return WORDS[n - 1];
+  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th";
+  return `${n.toLocaleString("en-US")}${s}`;
+}
+function pct(p) {
+  if (p >= 0.995) return "100%";
+  if (p < 0.001) return "<0.1%";
+  return `${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%`;
+}
+
+// ------------------------------------------------------------------ segmented control
+function segmented(el, onChange) {
+  const ind = el.querySelector(".seg-ind");
+  const btns = [...el.querySelectorAll("button")];
+  let value = null;
+  const place = () => {
+    const b = btns.find((x) => x.dataset.value === value);
+    if (!b || !b.offsetWidth) return;
+    ind.style.width = `${b.offsetWidth}px`;
+    ind.style.transform = `translateX(${b.offsetLeft}px)`;
+  };
+  const set = (v, silent = false) => {
+    value = v;
+    btns.forEach((b) => {
+      const on = b.dataset.value === v;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    place();
+    if (!silent) onChange(v);
+  };
+  btns.forEach((b, k) => {
+    b.addEventListener("click", () => { if (b.dataset.value !== value) set(b.dataset.value); });
+    b.addEventListener("keydown", (e) => {
+      const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      const next = btns[(k + d + btns.length) % btns.length];
+      next.focus();
+      set(next.dataset.value);
+    });
+  });
+  new ResizeObserver(place).observe(el);
+  requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("ready")));
+  return { set, place };
+}
 
 // ------------------------------------------------------------------ live API
 async function api(path, body) {
@@ -114,15 +209,14 @@ async function api(path, body) {
   return j;
 }
 async function detectLive() {
-  const badge = $("mode-badge");
   if (location.protocol.startsWith("http")) {
     try {
       const r = await fetch("/api/status");
       if (r.ok) S.live = (await r.json()).live;
     } catch (_) { /* static hosting: stay offline */ }
   }
-  badge.textContent = S.live ? "● LIVE · jev-latest" : "● OFFLINE REPLAY · recorded live traces";
-  badge.className = "badge " + (S.live ? "live" : "offline");
+  $("status-title").textContent = S.live ? "Live connection" : "Recorded examples";
+  $("status-caption").textContent = S.live ? "Searches run on Jev as you make them." : "Custom searches require a live connection.";
   document.querySelectorAll(".live-only").forEach((el) => (el.hidden = !S.live));
 }
 
@@ -135,7 +229,7 @@ function setQuery(dna, { usage = null, label = "", animate = false, tab = S.tab,
   S.usage = usage;
   S.queryLabel = label;
   S.perTab[tab] = { dna: Float64Array.from(dna), usage, label };
-  if (!animate) {
+  if (!animate || reduced()) {
     S.query = Float64Array.from(dna);
     rerank();
     return Promise.resolve();
@@ -145,8 +239,8 @@ function setQuery(dna, { usage = null, label = "", animate = false, tab = S.tab,
   return new Promise((resolve) => {
     const step = (now) => {
       if (mySeq !== S.reqSeq || S.tab !== tab) { S.queryRaf = null; resolve(); return; }
-      const t = Math.min(1, (now - t0) / 650);
-      const e = 1 - Math.pow(1 - t, 3);
+      const t = Math.min(1, (now - t0) / 420);
+      const e = EASE(t);
       for (let j = 0; j < NT; j++) S.query[j] = from[j] + (dna[j] - from[j]) * e;
       rerank();
       if (t < 1) S.queryRaf = requestAnimationFrame(step);
@@ -156,13 +250,10 @@ function setQuery(dna, { usage = null, label = "", animate = false, tab = S.tab,
   });
 }
 function rerank() {
-  const t0 = performance.now();
   S.scores = loglik(S.query);
   S.order = argsortDesc(S.scores);
   for (let r = 0; r < N; r++) S.rank[S.order[r]] = r;
   S.post = softmax(S.scores);
-  const dt = performance.now() - t0;
-  $("rank-timing").textContent = `re-ranked ${N.toLocaleString()} glyphs in ${dt.toFixed(2)} ms`;
   renderDNA();
   renderTabOutputs();
   requestDraw();
@@ -172,14 +263,11 @@ function rerank() {
 const cv = $("stage-canvas");
 const ctx = cv.getContext("2d");
 const sprites = new Image();
-sprites.src = "../" + META.sprites.path;
+sprites.src = SPRITE_URL;
 sprites.onload = () => requestDraw();
 const posX = new Float32Array(N), posY = new Float32Array(N), posS = new Float32Array(N);
-const delay = Float32Array.from({ length: N }, (_, i) => {
-  const [x, y, w, h] = GL[i].bbox;
-  return 0.32 * (((x + w / 2) / IMG_W) * 0.7 + ((y + h / 2) / IMG_H) * 0.3);
-});
 let W = 0, H = 0, DPR = 1, drawPending = false, morphAnim = null;
+const PAD = 0.035;
 
 function resize() {
   const r = cv.getBoundingClientRect();
@@ -195,98 +283,89 @@ function requestDraw() {
   drawPending = true;
   requestAnimationFrame(() => { drawPending = false; draw(); });
 }
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-
+const shownCount = () => (S.showAll ? 12 : 8);
+function akiRanked() {
+  return S.aki && S.aki.asked.length ? S.aki.ranked : [];
+}
+function leader() {
+  if (S.tab === "aki") return akiRanked()[0] ?? null;
+  return S.order ? S.order[0] : null;
+}
 function intensity(i) {
   if (S.tab === "aki" && S.aki) {
-    const p = S.aki.post[i] / S.aki.maxPost;
-    return 0.16 + 0.84 * Math.sqrt(p);
+    if (!S.aki.asked.length) return REST_ALPHA;
+    return 0.2 + 0.8 * Math.sqrt(S.aki.post[i] / S.aki.maxPost);
   }
-  if (!S.order) return 0.6;
-  const r = S.rank[i];
-  return r < 12 ? 1 : 0.18 + 0.55 * Math.exp(-r / 110);
-}
-function highlightSet() {
-  if (S.tab === "aki" && S.aki) return S.aki.top;
-  return S.order ? S.order.slice(0, 12) : [];
+  if (!S.order) return REST_ALPHA;
+  return S.rank[i] < shownCount() ? 1 : REST_ALPHA;
 }
 
 function draw() {
   if (!W) return;
   ctx.clearRect(0, 0, W, H);
   const sx = W / IMG_W;
-  const pad = 0.035;
-  const m = S.morph;
+  const t = S.morph;
   for (let i = 0; i < N; i++) {
     const [x, y, w, h] = GL[i].bbox;
     const wx = (x + w / 2) * sx, wy = (y + h / 2) * sx;
     const [ax0, ay0] = ATLAS.tsne[i];
-    const ax = (pad + (1 - 2 * pad) * ax0) * W, ay = (pad + (1 - 2 * pad) * ay0) * H;
-    const t = ease(Math.min(1, Math.max(0, m * 1.32 - delay[i])));
-    const arc = Math.sin(Math.PI * t) * 0.06 * H;
+    const ax = (PAD + (1 - 2 * PAD) * ax0) * W, ay = (PAD + (1 - 2 * PAD) * ay0) * H;
     posX[i] = wx + (ax - wx) * t;
-    posY[i] = wy + (ay - wy) * t - arc;
+    posY[i] = wy + (ay - wy) * t;
     posS[i] = CELL * sx * (1 - 0.28 * t);
   }
-  if (m > 0.6) drawClusterLabels((m - 0.6) / 0.4, pad);
+  if (t > 0.5) drawClusterLabels((t - 0.5) / 0.5);
   if (!sprites.complete || !sprites.naturalWidth) return;
-  const hi = highlightSet();
-  const hiSet = new Set(hi);
+  ctx.imageSmoothingQuality = "high";
+  const alpha = Float32Array.from({ length: N }, (_, i) => intensity(i));
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < N; i++) {
-      const isHi = hiSet.has(i) || i === S.selected;
-      if ((pass === 0) === isHi) continue;
+      if ((pass === 1) !== (alpha[i] > REST_ALPHA)) continue;
       const s = posS[i];
-      ctx.globalAlpha = isHi ? 1 : intensity(i);
+      ctx.globalAlpha = alpha[i];
       ctx.drawImage(sprites, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL, posX[i] - s / 2, posY[i] - s / 2, s, s);
     }
   }
   ctx.globalAlpha = 1;
-  hi.forEach((i, r) => ring(i, r === 0 ? "#ffd166" : "#5ee6ff", r === 0 ? 2.6 : 1.4, r === 0));
-  if (S.selected !== null) ring(S.selected, "#ffffff", 1.6, false);
+  const lead = leader();
+  if (S.hover !== null && S.hover !== lead && S.hover !== S.selected) ring(S.hover, "rgba(245, 245, 246, 0.6)", 1, 0, false);
+  if (lead !== null) ring(lead, "#f5f5f6", 1.5, 0, true);
+  if (S.selected !== null) ring(S.selected, "#f43f8e", 1.5, S.selected === lead ? 4 : 0, true);
 }
-function ring(i, color, lw, label) {
-  const s = posS[i] * 0.62;
-  ctx.save();
+function ring(i, color, lw, grow, separate) {
+  const r = posS[i] * 0.62 + grow * DPR;
+  ctx.beginPath();
+  ctx.arc(posX[i], posY[i], r, 0, Math.PI * 2);
+  if (separate) {
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = (lw + 3) * DPR;
+    ctx.stroke();
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = lw * DPR;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 12 * DPR;
-  ctx.beginPath();
-  ctx.arc(posX[i], posY[i], s, 0, Math.PI * 2);
   ctx.stroke();
-  if (label) {
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = color;
-    ctx.font = `600 ${11 * DPR}px ui-monospace, Menlo, monospace`;
-    ctx.fillText(`#1 · glyph ${i}`, posX[i] + s + 4 * DPR, posY[i] - s);
-  }
-  ctx.restore();
 }
-function drawClusterLabels(alpha, pad) {
+function drawClusterLabels(alpha) {
   ctx.save();
-  ctx.globalAlpha = alpha * 0.75;
-  ctx.fillStyle = "#c8bfd8";
-  ctx.font = `600 ${12 * DPR}px ui-sans-serif, -apple-system, sans-serif`;
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "#85858f";
+  ctx.font = `500 ${12 * DPR}px Inter, -apple-system, BlinkMacSystemFont, sans-serif`;
   ctx.textAlign = "center";
   for (const c of ATLAS.clusters) {
-    const x = (pad + (1 - 2 * pad) * c.x) * W, y = (pad + (1 - 2 * pad) * c.y) * H;
-    ctx.fillText(`${c.label} (${c.size})`, x, y - 22 * DPR);
+    const x = (PAD + (1 - 2 * PAD) * c.x) * W, y = (PAD + (1 - 2 * PAD) * c.y) * H;
+    ctx.fillText(c.label, x, y - 22 * DPR);
   }
   ctx.restore();
 }
 function setView(v) {
   S.view = v;
-  $("view-wall").classList.toggle("on", v === 0);
-  $("view-atlas").classList.toggle("on", v === 1);
-  $("stage-hint").textContent = v === 0
-    ? "1,458 real glyphs. Click one to inspect its DNA."
-    : "Laid out by t-SNE on the 16 Jev probabilities only, with no pixel features.";
-  const from = S.morph, t0 = performance.now(), dur = 1700;
+  $("stage-hint").textContent = v === 0 ? "Click a glyph to compare its traits." : "Arranged by trait similarity, not pixels.";
   cancelAnimationFrame(morphAnim);
+  if (reduced()) { S.morph = v; requestDraw(); return; }
+  const from = S.morph, t0 = performance.now(), dur = 520;
   const step = (now) => {
     const t = Math.min(1, (now - t0) / dur);
-    S.morph = from + (v - from) * t;
+    S.morph = from + (v - from) * EASE(t);
     draw();
     if (t < 1) morphAnim = requestAnimationFrame(step);
   };
@@ -302,20 +381,27 @@ function glyphAt(evt) {
   }
   return best !== null && Math.sqrt(bd) < posS[best] * 0.6 ? best : null;
 }
+function setHover(i) {
+  if (S.hover === i) return;
+  S.hover = i;
+  document.querySelectorAll("#matches .match").forEach((m) => m.classList.toggle("hover", Number(m.dataset.id) === i));
+  requestDraw();
+}
 cv.addEventListener("mousemove", (e) => {
   const i = glyphAt(e);
   const tip = $("tooltip");
+  setHover(i);
   if (i === null) { tip.hidden = true; return; }
   const r = cv.getBoundingClientRect();
   tip.hidden = false;
   tip.style.left = `${e.clientX - r.left}px`;
   tip.style.top = `${e.clientY - r.top}px`;
   const extra = S.tab === "aki" && S.aki
-    ? `posterior ${(S.aki.post[i] * 100).toFixed(2)}%`
-    : S.order ? `rank ${S.rank[i] + 1} · log L ${fmt(S.scores[i], 2)}` : "";
-  tip.textContent = `glyph #${i} · ${extra}`;
+    ? pct(S.aki.post[i])
+    : S.order ? `${ordinal(S.rank[i] + 1)} of ${NF}` : "";
+  tip.textContent = extra ? `#${i} · ${extra}` : `#${i}`;
 });
-cv.addEventListener("mouseleave", () => ($("tooltip").hidden = true));
+cv.addEventListener("mouseleave", () => { $("tooltip").hidden = true; setHover(null); });
 cv.addEventListener("click", (e) => selectGlyph(glyphAt(e)));
 function selectGlyph(i) {
   S.selected = i;
@@ -324,15 +410,15 @@ function selectGlyph(i) {
   requestDraw();
 }
 
-// ------------------------------------------------------------------ DNA viewer / editor
+// ------------------------------------------------------------------ trait editor
 const dnaRows = [];
 function buildDNA() {
   const grid = $("dna-grid");
   TRAITS.forEach((t, j) => {
     const row = document.createElement("div");
     row.className = "trait";
-    row.title = t.question.replace("{x}", "the icon");
-    row.innerHTML = `<span class="name"></span><div class="slider"><div class="track"><div class="fill"></div></div><div class="mark"></div><input type="range" min="0" max="100" step="1" aria-label=""></div><span class="val"></span>`;
+    row.title = t.question.replace("{x}", "the glyph");
+    row.innerHTML = `<span class="name"></span><div class="slider"><div class="rail-in"><div class="track"><div class="fill"></div></div><div class="mark"></div></div><input type="range" min="0" max="100" step="1"></div><span class="val"></span>`;
     row.querySelector(".name").textContent = t.label;
     const input = row.querySelector("input");
     input.setAttribute("aria-label", t.label);
@@ -347,118 +433,125 @@ function buildDNA() {
   $("dna-reset").addEventListener("click", () => {
     if (S.tab === "aki" && S.aki && S.aki.witness) S.aki.witness = Float64Array.from(S.aki.witness0);
     S.query = Float64Array.from(S.tab === "aki" && S.aki && S.aki.witness ? S.aki.witness : S.base);
+    notice(S.tab, "");
     rerank();
   });
 }
 function renderDNA() {
   const cmp = S.selected !== null ? rawDNA(S.selected) : null;
-  const asked = S.tab === "aki" && S.aki ? new Set(S.aki.asked) : new Set();
+  const guessing = S.tab === "aki" && S.aki;
+  const asked = guessing ? new Set(S.aki.asked) : new Set();
+  $("traits").classList.toggle("guessing", Boolean(guessing));
   dnaRows.forEach((r, j) => {
     const v = S.query[j];
     r.fill.style.width = `${v * 100}%`;
     r.input.value = Math.round(v * 100);
     r.val.textContent = fmt(v, 2);
-    r.mark.style.display = cmp ? "block" : "none";
+    r.mark.hidden = !cmp;
     if (cmp) r.mark.style.left = `${cmp[j] * 100}%`;
     r.row.classList.toggle("asked", asked.has(j));
   });
-  const who = S.tab === "aki" ? "Witness DNA (sliders)" : `Query DNA${S.queryLabel ? ` for “${S.queryLabel}”` : ""} (sliders)`;
-  $("dna-sub").textContent = `${who}${S.selected !== null ? ` vs. glyph #${S.selected} (cyan marker)` : ". Click a glyph to compare"}. Drag a slider and the wall re-ranks instantly.`;
-  const mini = $("logo-mini");
-  if (mini.children.length === 0) for (let j = 0; j < NT; j++) mini.appendChild(document.createElement("i"));
-  const logoDNA = (S.perTab.logo && S.perTab.logo.dna) || new Float64Array(NT);
-  Array.from(mini.children).forEach((el, j) => (el.style.height = `${4 + 60 * logoDNA[j]}px`));
+  const lead = guessing ? "Adjust a trait to change the witness's answers." : "Adjust a trait to reorder the matches.";
+  $("traits-caption").textContent = cmp ? `${lead} Pink marks #${S.selected}.` : lead;
 }
 
 // ------------------------------------------------------------------ shared result widgets
-function thumb(i, size = 56, small = false) {
+function thumb(i, cls = "thumb") {
   const el = document.createElement("div");
-  el.className = "thumb" + (small ? " s" : "");
-  const sc = size / CELL;
-  el.style.width = el.style.height = `${size}px`;
-  el.style.backgroundSize = `${COLS * CELL * sc}px auto`;
-  el.style.backgroundPosition = `${-(i % COLS) * size}px ${-Math.floor(i / COLS) * size}px`;
-  el.title = `glyph #${i}`;
+  el.className = cls;
+  paintThumb(el, i);
   return el;
 }
-function renderResults(el) {
+function paintThumb(el, i) {
+  if (i === null || i === undefined) { el.style.backgroundImage = "none"; el.removeAttribute("title"); return; }
+  el.style.backgroundImage = `url("${SPRITE_URL}")`;
+  el.style.backgroundSize = `${COLS * 100}% ${ROWS * 100}%`;
+  el.style.backgroundPosition = `${((i % COLS) / (COLS - 1)) * 100}% ${(Math.floor(i / COLS) / (ROWS - 1)) * 100}%`;
+  el.title = `#${i}`;
+}
+function renderMatches() {
+  const aki = S.tab === "aki" && S.aki;
+  const ids = (aki ? akiRanked() : S.order || []).slice(0, shownCount());
+  const prob = aki ? S.aki.post : S.post;
+  const el = $("matches");
+  $("matches-title").textContent = aki ? "Top candidates" : "Top matches";
+  $("matches-more").textContent = S.showAll ? "Show top 8" : "Show all 12";
+  $("matches-more").hidden = ids.length === 0;
+  const empty = $("matches-empty");
+  empty.hidden = ids.length > 0;
+  empty.textContent = aki ? "Answer a question to rank candidates." : "Choose an example to see matches.";
   el.replaceChildren();
-  if (!S.order) return;
-  S.order.slice(0, 12).forEach((i, r) => {
-    const card = document.createElement("div");
-    card.className = "res" + (i === S.selected ? " sel" : "") + (i === LOGO_GLYPH ? " truth" : "");
-    card.appendChild(thumb(i));
-    const k = document.createElement("span");
-    k.className = "k";
-    k.textContent = `${r + 1}. #${i}`;
-    const p = document.createElement("span");
-    p.className = "p";
-    p.textContent = `${(S.post[i] * 100).toFixed(1)}%`;
-    card.append(k, p);
-    card.addEventListener("click", () => selectGlyph(i));
-    el.appendChild(card);
+  ids.forEach((i, r) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "match" + (r === 0 ? " lead" : "") + (i === S.selected ? " sel" : "") + (i === S.hover ? " hover" : "");
+    b.dataset.id = i;
+    b.setAttribute("aria-label", `Glyph ${i}, ${ordinal(r + 1).toLowerCase()}, ${pct(prob[i])}`);
+    const cap = document.createElement("span");
+    cap.className = "match-cap";
+    cap.innerHTML = `<span></span><span class="pct"></span>`;
+    cap.children[0].textContent = `#${i}`;
+    cap.children[1].textContent = pct(prob[i]);
+    b.append(thumb(i), cap);
+    b.addEventListener("mouseenter", () => setHover(i));
+    b.addEventListener("mouseleave", () => setHover(null));
+    b.addEventListener("focus", () => setHover(i));
+    b.addEventListener("blur", () => setHover(null));
+    b.addEventListener("click", () => selectGlyph(i === S.selected ? null : i));
+    el.appendChild(b);
   });
-}
-function kv(k, v, hot = false, wide = false) {
-  const d = document.createElement("div");
-  d.className = "kv" + (wide ? " wide" : "");
-  const a = document.createElement("span");
-  a.className = "k";
-  a.textContent = k;
-  const b = document.createElement("span");
-  b.className = "v" + (hot ? " hot" : "");
-  b.textContent = v;
-  d.append(a, b);
-  return d;
-}
-function renderProof(el) {
-  el.replaceChildren();
-  if (!S.order) return;
-  const top = S.order[0], second = S.order[1];
-  const margin = S.scores[top] - S.scores[second];
-  const r948 = S.rank[LOGO_GLYPH] + 1;
-  el.append(
-    kv("rank of logo glyph #948", `${r948} / ${N.toLocaleString()}`, r948 === 1),
-    kv("#1 match", `#${top}`),
-    kv("posterior #1", `${(S.post[top] * 100).toFixed(1)}%`),
-    kv("margin #1 vs #2", `${fmt(margin, 3)} nats`),
-    kv("likelihood ratio", `${Math.exp(margin).toFixed(2)}×`),
-    kv("entropy", `${fmt(entropy(S.post), 2)} bits`),
-  );
-  if (S.usage) {
-    el.append(
-      kv("Jev calls", "1"),
-      kv("input tokens", S.usage.input_tokens.toLocaleString()),
-      kv("cost", `$${S.usage.cost_usd.toFixed(6)}`),
-      kv("latency (recorded)", `${fmt(S.usage.latency_s, 2)} s`),
-      kv("nouls", `${S.usage.questions}`),
-      kv("model", S.usage.model),
-    );
-  }
-  if (!arraysClose(S.query, S.base)) el.append(kv("note", "DNA edited by hand: ranking reflects your sliders", false, true));
 }
 function arraysClose(a, b) { for (let j = 0; j < NT; j++) if (Math.abs(a[j] - b[j]) > 1e-6) return false; return true; }
 
-function renderTabOutputs() {
-  if (S.tab === "logo") { renderProof($("logo-proof")); renderResults($("logo-results")); }
-  if (S.tab === "text") { renderProof($("text-proof")); renderResults($("text-results")); }
-  if (S.tab === "sketch") { renderProof($("sketch-proof")); renderResults($("sketch-results")); }
-  if (S.tab === "aki") renderAki();
+function renderResult(mode) {
+  const el = $(`${mode}-result`);
+  const top = S.order ? S.order[0] : null;
+  paintThumb($(`${mode}-win`), top);
+  el.replaceChildren();
+  if (top === null) return;
+  const id = document.createElement("span");
+  id.className = "result-id";
+  id.textContent = `#${top}`;
+  const rank = document.createElement("span");
+  rank.className = "result-rank";
+  const r948 = S.rank[LOGO_GLYPH] + 1;
+  rank.textContent = mode === "logo" && r948 !== 1 ? `#${LOGO_GLYPH} is ${ordinal(r948).toLowerCase()} of ${NF}` : `First of ${NF}`;
+  const cap = document.createElement("span");
+  cap.className = "caption";
+  const lr = Math.exp(S.scores[top] - S.scores[S.order[1]]);
+  const edited = !arraysClose(S.query, S.base) ? " · Edited traits" : "";
+  cap.textContent = `${pct(S.post[top])} probability · ${lr.toFixed(2)}× the runner-up${edited}`;
+  el.append(id, rank, cap);
 }
 
-// ------------------------------------------------------------------ tabs
+function renderTabOutputs() {
+  if (S.tab === "aki") renderAki();
+  else renderResult(S.tab);
+  renderMatches();
+  renderUsage();
+}
+function renderUsage() {
+  const u = S.tab === "aki" ? null : S.usage;
+  const ix = META.indexing;
+  const index = `The wall was indexed once with ${ix.requests} Jev calls, 16 traits per glyph.`;
+  $("method-note").textContent = u
+    ? `${index} This search used 1 call (${u.input_tokens.toLocaleString("en-US")} input tokens, ${fmt(u.latency_s, 2)} s, $${u.cost_usd.toFixed(6)}).`
+    : index;
+}
+
+// ------------------------------------------------------------------ modes
+const MODES = ["logo", "text", "sketch", "aki"];
 function switchTab(tab) {
   cancelPendingAnimations();
   if (S.aki && S.aki.timer) { clearInterval(S.aki.timer); S.aki.timer = null; }
   S.tab = tab;
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
-  ["logo", "text", "sketch", "aki"].forEach((t) => ($(`tab-${t}`).hidden = t !== tab));
+  MODES.forEach((t) => ($(`mode-${t}`).hidden = t !== tab));
   if (tab === "aki") {
     if (!S.aki) newGame();
     S.query = Float64Array.from(S.aki.witness || new Float64Array(NT).fill(0.5));
     S.base = Float64Array.from(S.query);
     renderDNA();
-    renderAki();
+    renderTabOutputs();
     requestDraw();
     return;
   }
@@ -482,7 +575,7 @@ function switchTab(tab) {
   }
 }
 
-// ------------------------------------------------------------------ mode 1: decoupled logo
+// ------------------------------------------------------------------ logo
 async function pngToB64(url) {
   const blob = await (await fetch(url)).blob();
   return await new Promise((res) => {
@@ -492,6 +585,7 @@ async function pngToB64(url) {
   });
 }
 function replayLogo() {
+  notice("logo", "");
   return setQuery(TR.logo.dna, { usage: TR.logo.usage, label: "TypeSafe logo (recorded)", animate: true });
 }
 async function liveLogo() {
@@ -499,74 +593,85 @@ async function liveLogo() {
   const seq = ++S.reqSeq;
   const btn = $("logo-live");
   btn.disabled = true;
-  btn.textContent = "Asking Jev…";
+  btn.textContent = "Searching…";
+  notice("logo", "");
   try {
     const r = await api("/api/dna", { image_png_b64: await pngToB64("../assets/typesafe_logo.png") });
     await setQuery(r.dna, { usage: r.usage, label: "TypeSafe logo (live)", animate: true, tab: originTab, seq });
-  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live query failed: ${e.message}`); }
+  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) notice("logo", `Live search failed: ${e.message}`); }
   btn.disabled = false;
-  btn.textContent = "Run live";
+  btn.textContent = "Search live";
+}
+function testAblation() {
+  if (S.tab !== "logo") modeSeg.set("logo");
+  cancelPendingAnimations();
+  S.perTab.logo = { dna: Float64Array.from(TR.logo.dna), usage: TR.logo.usage, label: "TypeSafe logo (recorded)" };
+  S.base = Float64Array.from(TR.logo.dna);
+  S.usage = TR.logo.usage;
+  S.queryLabel = "TypeSafe logo (recorded)";
+  S.query = ablate(TR.logo.dna);
+  rerank();
+  notice("logo", "Six logo-shaped traits set to 0.50. Reset traits to restore them.");
 }
 function verifyBlock(title, v) {
   const box = document.createElement("div");
-  const h = document.createElement("h4");
-  h.textContent = title;
+  box.className = "verify";
+  const nouls = v.same_design_nouls;
+  const h = document.createElement("p");
+  h.className = "v-title";
+  h.textContent = `${title} — ${v.abstained ? "No match" : `#${v.accepted_glyph} selected`}`;
+  const d = document.createElement("p");
+  d.className = "v-detail";
+  if (v.abstained) {
+    d.textContent = `none ${fmt(v.choice_probabilities.none ?? 0, 2)} · max companion ${fmt(Math.max(...nouls), 2)}`;
+  } else {
+    const k = v.candidates.indexOf(v.accepted_glyph);
+    d.textContent = `${fmt(v.choice_probabilities[`c${k}`] ?? 0, 2)} · companion ${fmt(nouls[k], 2)}`;
+  }
   const th = document.createElement("div");
   th.className = "vthumbs";
-  v.candidates.forEach((i) => th.appendChild(thumb(i, 30, true)));
-  box.append(h, th);
-  const keys = [...v.candidates.map((_, k) => `c${k}`), "none"];
-  keys.forEach((k, idx) => {
-    const p = v.choice_probabilities[k] ?? 0;
-    const row = document.createElement("div");
-    row.className = "vrow";
-    row.innerHTML = `<span></span><div class="vbar"><i></i></div><span></span>`;
-    row.children[0].textContent = k === "none" ? "none" : `#${v.candidates[idx]}`;
-    row.querySelector("i").style.width = `${p * 100}%`;
-    row.children[2].textContent = fmt(p, 2);
-    box.appendChild(row);
-  });
-  const nl = document.createElement("div");
-  nl.className = "note";
-  nl.textContent = `same-design nouls: ${v.same_design_nouls.map((x, k) => `#${v.candidates[k]}=${fmt(x, 2)}`).join(" ")}`;
-  const verdict = document.createElement("span");
-  verdict.className = "verdict " + (v.abstained ? "no" : "ok");
-  verdict.textContent = v.abstained ? "ABSTAIN (no match)" : `ACCEPT #${v.accepted_glyph}`;
-  box.append(nl, verdict);
+  v.candidates.forEach((i) => th.appendChild(thumb(i, "thumb" + (i === v.accepted_glyph ? " chosen" : ""))));
+  box.append(h, d, th);
   return box;
 }
 function renderVerify(live = null) {
   const el = $("verify-box");
-  el.replaceChildren();
-  const g = document.createElement("div");
-  g.className = "vgrid";
-  g.append(
-    verifyBlock("Recorded · top-5 of full index", TR.verification.with_target),
-    verifyBlock("Recorded · #948 removed from index", TR.verification.target_removed),
+  el.replaceChildren(
+    verifyBlock("Logo present", TR.verification.with_target),
+    verifyBlock("Logo removed", TR.verification.target_removed),
   );
-  el.appendChild(g);
-  if (live) el.appendChild(verifyBlock("Live · current top-5", live));
+  if (live) el.appendChild(verifyBlock("Live top 5", live));
 }
 async function liveVerify() {
   if (!S.order) return;
   const btn = $("verify-live");
   btn.disabled = true;
   try { renderVerify(await api("/api/verify", { candidates: S.order.slice(0, 5) })); }
-  catch (e) { alert(`Live verification failed: ${e.message}`); }
+  catch (e) {
+    const p = document.createElement("p");
+    p.className = "caption";
+    p.textContent = `Live verification failed: ${e.message}`;
+    renderVerify();
+    $("verify-box").appendChild(p);
+  }
   btn.disabled = false;
 }
+function renderAblationNote() {
+  const r = rankOf(loglik(ablate(TR.logo.dna)), LOGO_GLYPH);
+  $("ablation-note").textContent = `With the six logo-shaped traits set to 0.50, #${LOGO_GLYPH} still ranks ${ordinal(r).toLowerCase()} of ${NF}.`;
+}
 
-// ------------------------------------------------------------------ mode 2: text
+// ------------------------------------------------------------------ text
+const TEXT_ORDER = ["typesafe", "cube", "flower", "donut", "star"].filter((k) => TR.text[k]);
 function buildTextChips() {
   const box = $("text-chips");
-  Object.entries(TR.text).forEach(([k, t]) => {
+  TEXT_ORDER.forEach((k) => {
     const c = document.createElement("button");
+    c.type = "button";
     c.className = "chip";
     c.dataset.key = k;
-    c.innerHTML = `<span></span> <small></small>`;
-    c.children[0].textContent = t.query.length > 42 ? `${t.query.slice(0, 40)}…` : t.query;
-    c.children[1].textContent = "recorded";
-    c.title = t.query;
+    c.textContent = TEXT_LABELS[k] || TR.text[k].query;
+    c.title = TR.text[k].query;
     c.addEventListener("click", () => replayText(k));
     box.appendChild(c);
   });
@@ -574,6 +679,7 @@ function buildTextChips() {
 function replayText(k) {
   const t = TR.text[k];
   $("text-input").value = t.query;
+  notice("text", "");
   document.querySelectorAll("#text-chips .chip").forEach((c) => c.classList.toggle("on", c.dataset.key === k));
   return setQuery(t.dna, { usage: t.usage, label: t.query, animate: true });
 }
@@ -584,20 +690,21 @@ $("text-form").addEventListener("submit", async (e) => {
   const rec = Object.entries(TR.text).find(([, t]) => t.query.toLowerCase() === text.toLowerCase());
   if (!S.live) {
     if (rec) return replayText(rec[0]);
-    alert("Offline replay: pick a recorded query, or run `uv run jev-dna serve` with TYPESAFE_API_KEY set for live text search.");
+    notice("text", "Custom searches require a live connection. Choose a recorded example.");
     return;
   }
   const originTab = S.tab;
   const seq = ++S.reqSeq;
+  notice("text", "");
   try {
     const r = await api("/api/dna", { text });
     if (seq !== S.reqSeq || S.tab !== originTab) return;
     document.querySelectorAll("#text-chips .chip").forEach((c) => c.classList.remove("on"));
     await setQuery(r.dna, { usage: r.usage, label: `${text} (live)`, animate: true, tab: originTab, seq });
-  } catch (err) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live query failed: ${err.message}`); }
+  } catch (err) { if (seq === S.reqSeq && S.tab === originTab) notice("text", `Live search failed: ${err.message}`); }
 });
 
-// ------------------------------------------------------------------ mode 3: sketch
+// ------------------------------------------------------------------ sketch
 const sk = $("sketch");
 const sctx = sk.getContext("2d");
 const SK_COLOR = "rgb(255,32,140)";
@@ -620,6 +727,7 @@ function strokeStyle(width) {
   sk.addEventListener("pointerdown", (e) => {
     drawing = true;
     sk.setPointerCapture(e.pointerId);
+    document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.remove("on"));
     strokeStyle(0.06);
     const [x, y] = pt(e);
     sctx.beginPath();
@@ -637,78 +745,80 @@ function strokeStyle(width) {
   sk.addEventListener("pointerup", end);
   sk.addEventListener("pointercancel", end);
 })();
+const DOODLE_ORDER = ["iso_s", "clover", "ring"].filter((k) => TR.doodles[k]);
 function buildDoodleChips() {
   const box = $("doodle-chips");
-  Object.entries(TR.doodles).forEach(([k, d]) => {
+  DOODLE_ORDER.forEach((k) => {
     const c = document.createElement("button");
+    c.type = "button";
     c.className = "chip";
     c.dataset.key = k;
-    c.innerHTML = `<span></span> <small>recorded</small>`;
-    c.children[0].textContent = d.label;
+    c.textContent = DOODLE_LABELS[k] || TR.doodles[k].label;
     c.addEventListener("click", () => replayDoodle(k));
     box.appendChild(c);
   });
+}
+function paintDoodle(d, n) {
+  clearSketch();
+  strokeStyle(d.width);
+  let shown = 0;
+  for (const s of d.strokes) {
+    sctx.beginPath();
+    s.forEach(([x, y], i) => {
+      if (shown++ > n) return;
+      i === 0 ? sctx.moveTo(x * sk.width, y * sk.height) : sctx.lineTo(x * sk.width, y * sk.height);
+    });
+    sctx.stroke();
+  }
 }
 function replayDoodle(k) {
   cancelPendingAnimations();
   const originTab = S.tab;
   const seq = S.reqSeq;
   const d = TR.doodles[k];
+  notice("sketch", "");
   document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.toggle("on", c.dataset.key === k));
-  clearSketch();
-  strokeStyle(d.width);
-  const segs = [];
-  d.strokes.forEach((s) => s.forEach((p, i) => segs.push([s, i])));
-  const t0 = performance.now(), dur = 1100;
+  const total = d.strokes.reduce((n, s) => n + s.length, 0);
+  const finish = () => setQuery(d.dna, { usage: d.usage, label: `${d.label} doodle`, animate: true, tab: originTab, seq });
+  if (reduced()) { paintDoodle(d, total); return finish(); }
+  const t0 = performance.now(), dur = 900;
   return new Promise((resolve) => {
     const step = (now) => {
       if (seq !== S.reqSeq || S.tab !== originTab) { S.doodleRaf = null; resolve(); return; }
-      const n = Math.floor(Math.min(1, (now - t0) / dur) * segs.length);
-      clearSketch();
-      strokeStyle(d.width);
-      let shown = 0;
-      for (const s of d.strokes) {
-        sctx.beginPath();
-        s.forEach(([x, y], i) => {
-          if (shown++ > n) return;
-          i === 0 ? sctx.moveTo(x * sk.width, y * sk.height) : sctx.lineTo(x * sk.width, y * sk.height);
-        });
-        sctx.stroke();
-      }
-      if (n < segs.length) S.doodleRaf = requestAnimationFrame(step);
-      else {
-        S.doodleRaf = null;
-        setQuery(d.dna, { usage: d.usage, label: `${d.label} doodle`, animate: true, tab: originTab, seq }).then(resolve);
-      }
+      const n = Math.floor(Math.min(1, (now - t0) / dur) * total);
+      paintDoodle(d, n);
+      if (n < total) S.doodleRaf = requestAnimationFrame(step);
+      else { S.doodleRaf = null; finish().then(resolve); }
     };
     S.doodleRaf = requestAnimationFrame(step);
   });
 }
 async function searchSketch() {
   if (!S.live) {
-    alert("Offline replay: tap a recorded doodle, or run `uv run jev-dna serve` with TYPESAFE_API_KEY set to search your own sketch live.");
+    notice("sketch", "Custom searches require a live connection. Choose a recorded doodle.");
     return;
   }
   const originTab = S.tab;
   const seq = ++S.reqSeq;
   const btn = $("sketch-go");
   btn.disabled = true;
-  btn.textContent = "Asking Jev…";
+  btn.textContent = "Searching…";
+  notice("sketch", "");
   try {
     const r = await api("/api/dna", { image_png_b64: sk.toDataURL("image/png").split(",")[1] });
     if (seq === S.reqSeq && S.tab === originTab) {
       document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.remove("on"));
       await setQuery(r.dna, { usage: r.usage, label: "your sketch (live)", animate: true, tab: originTab, seq });
     }
-  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) alert(`Live sketch query failed: ${e.message}`); }
+  } catch (e) { if (seq === S.reqSeq && S.tab === originTab) notice("sketch", `Live search failed: ${e.message}`); }
   btn.disabled = false;
-  btn.textContent = "Search sketch";
+  btn.textContent = "Search";
 }
 
-// ------------------------------------------------------------------ mode 4: Akinator
+// ------------------------------------------------------------------ guess (information-gain Akinator)
 function newGame() {
   if (S.aki && S.aki.timer) { clearInterval(S.aki.timer); S.aki.timer = null; }
-  const mode = $("aki-target").value;
+  const mode = S.akiMode;
   let target = null, witness = null, known = false;
   if (mode === "logo") { witness = Float64Array.from(TR.logo.dna); target = LOGO_GLYPH; known = true; }
   else if (mode === "948") { target = LOGO_GLYPH; known = true; }
@@ -724,8 +834,8 @@ function newGame() {
     S.query = Float64Array.from(witness || new Float64Array(NT).fill(0.5));
     S.base = Float64Array.from(S.query);
     renderDNA();
+    renderTabOutputs();
   }
-  renderAki();
   requestDraw();
 }
 function akiStats() {
@@ -733,7 +843,9 @@ function akiStats() {
   let m = 0;
   for (const v of a.post) if (v > m) m = v;
   a.maxPost = m;
-  a.top = argsortDesc(a.post).slice(0, 5);
+  const ord = argsortDesc(a.post);
+  a.top = ord.slice(0, 5);
+  a.ranked = ord.slice(0, 12);
 }
 function akiNext() {
   const a = S.aki;
@@ -753,15 +865,20 @@ function akiAnswer(j, value, ig) {
   a.log.push({ j, value, ig, h: a.hist[a.hist.length - 1] });
   akiStats();
   renderDNA();
-  renderAki();
+  renderTabOutputs();
   requestDraw();
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
 }
 function renderAki() {
   const a = S.aki;
   if (!a) return;
   const h = a.hist[a.hist.length - 1];
-  $("aki-bits").textContent = fmt(h, 2);
-  $("aki-fill").style.width = `${(h / H0) * 100}%`;
+  $("aki-bits").textContent = `${fmt(H0, 2)} → ${fmt(h, 2)} bits`;
   const leader = a.top[0];
   let tRank = null, tTies = 0;
   if (a.known) {
@@ -772,104 +889,74 @@ function renderAki() {
       else if (i !== a.target && Math.abs(a.post[i] - tp) <= 1e-12) tTies++;
     }
   }
-  const tieLabel = tTies > 0 ? ` (tied with ${tTies.toLocaleString()})` : "";
-  const live = a.post.reduce((n, v) => n + (v > 1e-3 ? 1 : 0), 0);
-  $("aki-meta").innerHTML = "";
-  $("aki-meta").append(
-    document.createTextNode(`≈ ${Math.pow(2, h).toFixed(1)} effective candidates · ${live} above 0.1%`),
-    document.createElement("br"),
-    document.createTextNode(`leader #${leader} (${(a.post[leader] * 100).toFixed(1)}%)${tRank ? ` · target rank ${tRank}${tieLabel}` : ""}`),
-  );
-  // sparkline
-  const sv = $("aki-spark");
-  const pts = a.hist.map((v, i) => `${(i / NT) * 320},${70 - (v / H0) * 64 - 3}`).join(" ");
-  sv.innerHTML = `<line x1="0" y1="67" x2="320" y2="67" stroke="#2a2238"/><polyline points="${pts}" fill="none" stroke="#ffd166" stroke-width="2"/>` +
-    a.hist.map((v, i) => `<circle cx="${(i / NT) * 320}" cy="${70 - (v / H0) * 64 - 3}" r="2.5" fill="#ff2d8c"/>`).join("");
-  // question / controls
+  const tieLabel = tTies > 0 ? `, tied with ${tTies.toLocaleString("en-US")}` : "";
+  const eff = Math.pow(2, h);
+  const parts = [`About ${eff >= 100 ? Math.round(eff).toLocaleString("en-US") : eff.toFixed(1)} glyphs remain`];
+  if (a.asked.length) parts.push(`leader #${leader} at ${pct(a.post[leader])}`);
+  if (tRank) parts.push(`target ranks ${ordinal(tRank).toLowerCase()}${tieLabel}`);
+  $("aki-meta").textContent = parts.join(" · ");
+
   const q = $("aki-q"), ctl = $("aki-controls");
   q.replaceChildren();
   ctl.replaceChildren();
   const nx = akiNext();
   if (!nx) {
-    q.appendChild(akiSummary(h, leader));
-  } else {
-    const t = document.createElement("div");
-    t.className = "qmeta";
-    t.textContent = `Q${a.asked.length + 1} · ${TRAITS[nx.j].label} · expected gain ${fmt(nx.ig, 3)} bits`;
-    const txt = document.createElement("div");
-    txt.className = "qtext";
-    txt.textContent = TRAITS[nx.j].question.replace("{x}", "the hidden icon");
-    q.append(t, txt);
-    if (a.witness) {
-      const w = document.createElement("div");
-      w.className = "note";
-      w.textContent = `Witness answers with its Jev DNA: ${fmt(a.witness[nx.j], 2)}`;
-      q.appendChild(w);
-      ctl.append(
-        button("Ask", "primary", () => akiAnswer(nx.j, a.witness[nx.j], nx.ig)),
-        button(a.timer ? "Pause" : "Auto-play", "ghost", () => toggleAuto()),
-      );
-    } else {
-      [["Yes", 1], ["Probably", 0.75], ["Don't know", 0.5], ["Probably not", 0.25], ["No", 0]].forEach(([label, v]) =>
-        ctl.appendChild(button(label, v === 1 || v === 0 ? "primary small" : "ghost small", () => akiAnswer(nx.j, v, nx.ig))));
-    }
+    q.append(...akiSummary(h, leader));
+    ctl.append(button("Restart", "btn", newGame));
+    return;
   }
-  const hist = $("aki-history");
-  hist.replaceChildren();
-  a.log.forEach((e) => {
-    const li = document.createElement("li");
-    li.innerHTML = `<b></b> → <span></span>`;
-    li.children[0].textContent = TRAITS[e.j].label;
-    li.children[1].textContent = `${fmt(e.value, 2)} · IG ${fmt(e.ig, 3)} · H ${fmt(e.h, 2)} bits`;
-    hist.appendChild(li);
-  });
+  q.append(
+    el("span", "caption", `Question ${a.asked.length + 1} of ${NT} · ${TRAITS[nx.j].label} · ${fmt(nx.ig, 2)} bits expected`),
+    el("p", "", TRAITS[nx.j].question.replace("{x}", "the hidden glyph")),
+  );
+  if (a.witness) {
+    q.append(el("span", "caption", `The witness answers ${fmt(a.witness[nx.j], 2)}.`));
+    ctl.append(
+      button("Ask", "btn primary", () => akiAnswer(nx.j, a.witness[nx.j], nx.ig)),
+      button(a.timer ? "Pause" : "Auto-play", "btn", () => toggleAuto()),
+      button("Restart", "btn", newGame),
+    );
+  } else {
+    [["Yes", 1], ["Probably", 0.75], ["Unsure", 0.5], ["Probably not", 0.25], ["No", 0]].forEach(([label, v]) =>
+      ctl.appendChild(button(label, "btn", () => akiAnswer(nx.j, v, nx.ig))));
+    ctl.append(button("Restart", "btn", newGame));
+  }
 }
 function akiSummary(h, leader) {
   const a = S.aki;
-  const box = document.createElement("div");
-  const p1 = document.createElement("div");
-  p1.className = "qtext";
-  const ok = a.known ? (leader === a.target ? "found the target ✓" : `target is rank ${1 + Array.prototype.filter.call(a.post, (v) => v > a.post[a.target]).length}`) : `my guess: glyph #${leader}`;
-  p1.textContent = `All ${NT} traits asked: ${fmt(H0, 2)} → ${fmt(h, 2)} bits; ${ok}.`;
-  box.appendChild(p1);
+  const out = [];
+  const tr = a.known || a.mode === "random" ? 1 + Array.prototype.filter.call(a.post, (v) => v > a.post[a.target]).length : null;
+  const verdict = a.known
+    ? (leader === a.target ? "Found the target." : `The target ranks ${ordinal(tr).toLowerCase()}.`)
+    : `Best guess: #${leader}.`;
+  out.push(el("p", "", `All ${NT} traits asked. ${verdict}`));
   if (a.mode === "random" && !a.revealed) {
     a.revealed = true;
     setTimeout(() => selectGlyph(a.target), 0);
   }
-  if (a.mode === "random") {
-    const r = document.createElement("div");
-    r.className = "note";
-    const tr = 1 + Array.prototype.filter.call(a.post, (v) => v > a.post[a.target]).length;
-    r.textContent = `The hidden glyph was #${a.target} (rank ${tr} of ${N.toLocaleString()} in my posterior).`;
-    box.appendChild(r);
-  }
+  if (a.mode === "random") out.push(el("span", "caption", `The hidden glyph was #${a.target}, ${ordinal(tr).toLowerCase()} of ${NF}.`));
   if (a.mode === "logo") {
     const v = TR.verification.with_target;
     const witnessMatches = a.witness0 && arraysClose(a.witness0, TR.logo.dna) &&
       a.log.length === NT && a.log.every((e) => Math.abs(e.value - TR.logo.dna[e.j]) <= 1e-6);
     const candsMatch = a.top.length === v.candidates.length &&
       a.top.every((id, idx) => id === v.candidates[idx]);
-    const n = document.createElement("div");
-    n.className = "note";
     if (witnessMatches && candsMatch) {
-      const pr = Object.values(v.choice_probabilities);
-      const hc = entropy(pr);
-      n.textContent = `Separate step-2 verification (recorded live on this exact top-5): 1 Jev Choice over these 5 crops + none picks #${v.accepted_glyph} at p=${fmt(v.choice_probabilities.c0, 2)} (6-way Choice entropy: ${fmt(hc, 2)} bits).`;
+      const hc = entropy(Object.values(v.choice_probabilities));
+      out.push(el("span", "caption",
+        `Recorded verification on this exact top 5: one Jev choice over the 5 crops and none picked #${v.accepted_glyph} at ${fmt(v.choice_probabilities.c0, 2)}. ` +
+        `Its 6-way choice entropy is ${fmt(hc, 2)} bits, separate from the ${fmt(h, 2)}-bit retrieval entropy over ${NF} glyphs.`));
     } else {
-      n.textContent = "Recorded step-2 verification is only valid for the unmodified logo witness and its recorded top-5 candidates; it is not shown for this edited run.";
+      out.push(el("span", "caption", "Recorded verification applies only to the unedited logo witness and its recorded top 5, so it is not shown for this run."));
     }
-    box.appendChild(n);
   }
-  const th = document.createElement("div");
-  th.className = "vthumbs";
-  a.top.forEach((i) => th.appendChild(thumb(i, 30, true)));
-  box.appendChild(th);
-  return box;
+  return out;
 }
 function toggleAuto() {
   const a = S.aki;
   if (a.timer) { clearInterval(a.timer); a.timer = null; renderAki(); return; }
   a.timer = setInterval(() => {
+    if (S.aki !== a || S.tab !== "aki") { clearInterval(a.timer); a.timer = null; return; }
     const nx = akiNext();
     if (!nx) { clearInterval(a.timer); a.timer = null; renderAki(); return; }
     akiAnswer(nx.j, a.witness[nx.j], nx.ig);
@@ -878,6 +965,7 @@ function toggleAuto() {
 }
 function button(label, cls, fn) {
   const b = document.createElement("button");
+  b.type = "button";
   b.className = cls;
   b.textContent = label;
   b.addEventListener("click", fn);
@@ -885,47 +973,33 @@ function button(label, cls, fn) {
 }
 
 // ------------------------------------------------------------------ boot
-function renderStats() {
-  const ix = META.indexing;
-  const items = [
-    [N.toLocaleString(), "glyphs segmented"],
-    [String(NT), "noul traits"],
-    [ix.questions.toLocaleString(), `live nouls in ${ix.requests} calls`],
-    [`${(ix.input_tokens / 1e6).toFixed(2)}M`, "input tokens"],
-    [`$${ix.cost_usd.toFixed(4)}`, "to index the wall"],
-    [`${TR.query_usage.requests}`, `demo queries ($${TR.query_usage.cost_usd.toFixed(4)})`],
-    ["0", "embeddings · CLIP · pixel features"],
-  ];
-  const el = $("stats");
-  items.forEach(([b, s]) => {
-    const d = document.createElement("div");
-    d.className = "stat";
-    d.innerHTML = "<b></b><span></span>";
-    d.children[0].textContent = b;
-    d.children[1].textContent = s;
-    el.appendChild(d);
-  });
-}
+const viewSeg = segmented($("view-seg"), (v) => setView(v === "atlas" ? 1 : 0));
+const modeSeg = segmented($("mode-seg"), (v) => switchTab(v));
+const akiSeg = segmented($("aki-seg"), (v) => { S.akiMode = v; newGame(); });
 function boot() {
-  renderStats();
+  viewSeg.set("wall", true);
+  modeSeg.set("logo", true);
+  akiSeg.set("logo", true);
   buildDNA();
   buildTextChips();
   buildDoodleChips();
   clearSketch();
   renderVerify();
-  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  $("view-wall").addEventListener("click", () => setView(0));
-  $("view-atlas").addEventListener("click", () => setView(1));
+  renderAblationNote();
+  renderTabOutputs();
   $("logo-replay").addEventListener("click", replayLogo);
   $("logo-live").addEventListener("click", liveLogo);
   $("verify-live").addEventListener("click", liveVerify);
-  $("sketch-clear").addEventListener("click", clearSketch);
+  $("sketch-clear").addEventListener("click", () => {
+    clearSketch();
+    document.querySelectorAll("#doodle-chips .chip").forEach((c) => c.classList.remove("on"));
+  });
   $("sketch-go").addEventListener("click", searchSketch);
-  $("aki-new").addEventListener("click", newGame);
-  $("aki-target").addEventListener("change", newGame);
+  $("ablate").addEventListener("click", testAblation);
+  $("matches-more").addEventListener("click", () => { S.showAll = !S.showAll; renderMatches(); requestDraw(); });
   new ResizeObserver(resize).observe(cv);
   resize();
   detectLive();
-  setTimeout(replayLogo, 350);
+  replayLogo();
 }
 boot();
