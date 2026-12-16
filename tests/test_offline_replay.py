@@ -1,9 +1,11 @@
+import itertools
 import json
 
 import numpy as np
 import pytest
 
 from jev_dna import ASSETS, DATA
+from jev_dna.lucide_bench import LUCIDE_DIR, rank_manhattan
 from jev_dna.search import Index, play, rank, verdict
 from jev_dna.segment import glyph_at, segment
 
@@ -63,3 +65,41 @@ def test_recorded_verifier_abstains_only_after_target_removal(idx):
         result = verdict(answers, rec["candidates"])
         assert result["accepted_glyph"] == rec["accepted_glyph"] == expected
         assert result["abstained"] == rec["abstained"] == (expected is None)
+
+
+def test_exhaustive_8008_six_trait_ablations_preserve_logo_ranking(idx):
+    p = np.clip(idx.dna, 0.02, 0.98)
+    neutral = np.log(0.5)
+    expected = {"logo": (7876, 8008), "text": (7323, 7996), "sketch": (8008, 8008)}
+    queries = {"logo": TRACES["logo"]["dna"], "text": TRACES["text"]["typesafe"]["dna"], "sketch": TRACES["doodles"]["iso_s"]["dna"]}
+    for name, q_list in queries.items():
+        q = np.clip(np.array(q_list, float), 0.02, 0.98)
+        contrib = np.log(q * p + (1 - q) * (1 - p))
+        base = contrib.sum(axis=1)
+        top1 = top5 = 0
+        for drop in itertools.combinations(range(16), 6):
+            s = base - contrib[:, drop].sum(axis=1) + 6 * neutral
+            r = int((s > s[948]).sum()) + 1
+            if r == 1 and int((s == s[948]).sum()) == 1:
+                top1 += 1
+            if r <= 5:
+                top5 += 1
+        assert (top1, top5) == expected[name], name
+
+
+def test_lucide_150_icon_benchmark_reproduces_offline():
+    idx = Index.load(LUCIDE_DIR / "dna_index.json")
+    bench = json.loads((LUCIDE_DIR / "benchmark.json").read_text())
+    assert len(idx) == 150
+    for row in bench["text"] + bench["reference"]:
+        q = np.array(row["dna"], float)
+        assert rank(q, idx.dna).rank_of(row["target_id"]) == row["rank_agreement"]
+        assert int(np.flatnonzero(rank_manhattan(q, idx.dna) == row["target_id"])[0]) + 1 == row["rank_manhattan"]
+    for row in bench["absent"]:
+        v = row["verification"]
+        answers = {
+            "pick": {"choice": v["choice"], "probabilities": v["choice_probabilities"]},
+            **{f"same.c{k}": {"noul": val} for k, val in enumerate(v["same_design_nouls"])},
+        }
+        res = verdict(answers, v["candidates"])
+        assert res["abstained"] is True

@@ -1,0 +1,283 @@
+---
+import "../styles/global.css";
+import CollectionNav from "../components/CollectionNav.astro";
+import Segmented from "../components/Segmented.astro";
+import index from "../../../data/lucide/dna_index.json";
+import bench from "../../../data/lucide/benchmark.json";
+import spritesUrl from "../../../data/lucide/sprites.png?url";
+
+const GLYPHS = index.glyphs;
+const TRAITS = index.meta.traits;
+const N = GLYPHS.length;
+const { cols: COLS } = index.meta.sprites;
+const ROWS = Math.ceil(N / COLS);
+const [IMG_W, IMG_H] = index.meta.image_size;
+
+const first = bench.reference[0];
+const initialTop = first.top5.map((x) => x.id);
+// Pad initial rendered list to 8 buttons (client script fills all 8 live on load)
+while (initialTop.length < 8) {
+  const cand = initialTop.length;
+  if (!initialTop.includes(cand)) initialTop.push(cand);
+}
+
+const s = bench.summary;
+const spriteStyle = (id: number) => `--col:${id % COLS};--row:${Math.floor(id / COLS)}`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jev DNA · Lucide icons</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <div class="page" style={`--sprites:url('${spritesUrl}');--cols:${COLS};--rows:${ROWS}`}>
+      <header class="head">
+        <div>
+          <h1>Jev DNA</h1>
+          <p class="sub">Same 16 frozen traits on {N} public Lucide icons — zero segmentation, zero retuning.</p>
+        </div>
+        <CollectionNav active="lucide" />
+      </header>
+
+      <main class="layout">
+        <div class="bar bar-view">
+          <Segmented name="view" label="View" options={[["grid", "Grid"], ["atlas", "Atlas"]]} />
+          <span class="caption hint-grid">White-on-black Lucide icons (seed 42). Click any icon to compare traits.</span>
+          <span class="caption hint-atlas">Arranged by 16-trait similarity alone.</span>
+        </div>
+
+        <div class="bar bar-search">
+          <Segmented name="metric" label="Scoring" fill options={[["agreement", "Agreement"], ["manhattan", "Manhattan L1"]]} />
+        </div>
+
+        <section class="stage" style={`aspect-ratio:${IMG_W}/${IMG_H}`} aria-label="Lucide icon grid">
+          <canvas id="stage-canvas" aria-label={`${N} Lucide icons`}></canvas>
+          <div class="tooltip" id="tooltip" hidden></div>
+        </section>
+
+        <aside class="rail">
+          <section class="result-block">
+            <div class="result">
+              <div class="result-id" id="res-title">{first.target}</div>
+              <div class="result-rank" id="res-sub">Ranked #{first.rank_agreement} of {N} (Agreement)</div>
+            </div>
+            <p class="caption" id="res-desc">Cross-style reference: {first.style.replace("1.4x", "1.4×")}.</p>
+            <p class="caption" id="res-verify"></p>
+          </section>
+
+          <section class="qgroup">
+            <div class="sec-head">
+              <h2>Cross-style references ({bench.reference.length})</h2>
+            </div>
+            <div class="chips">
+              {bench.reference.map((r, i) => (
+                <button type="button" class="chip qchip" aria-pressed={i === 0 ? "true" : "false"}>{r.target}</button>
+              ))}
+            </div>
+          </section>
+
+          <section class="qgroup">
+            <div class="sec-head">
+              <h2>Blind text queries ({bench.text.length})</h2>
+            </div>
+            <div class="chips">
+              {bench.text.map((t) => (
+                <button type="button" class="chip qchip" aria-pressed="false">{t.target}</button>
+              ))}
+            </div>
+          </section>
+
+          <section class="matches">
+            <div class="sec-head">
+              <h2>Top 8 matches</h2>
+            </div>
+            <div class="grid" id="matches">
+              {initialTop.map((id, r) => (
+                <button type="button" class:list={["match", { lead: r === 0 }]} data-id={id}>
+                  <span class="thumb" data-glyph={id} style={spriteStyle(id)} title={GLYPHS[id].name}></span>
+                  <span class="match-cap"><span class="id">{GLYPHS[id].name}</span><span class="pct">#{r + 1}</span></span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <details class="method" open>
+            <summary>Benchmark summary &amp; absent checks</summary>
+            <div class="method-body">
+              <table class="btable">
+                <thead>
+                  <tr><th>Split</th><th>Metric</th><th>Top-1</th><th>Top-5</th><th>Med</th><th>MRR</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Ref (5)</td><td>Agreement</td><td>{s.ref_agreement.top1}/5</td><td>{s.ref_agreement.top5}/5</td><td>{s.ref_agreement.median_rank}</td><td>{s.ref_agreement.mrr.toFixed(2)}</td></tr>
+                  <tr><td>Ref (5)</td><td>Manhattan</td><td>{s.ref_manhattan.top1}/5</td><td>{s.ref_manhattan.top5}/5</td><td>{s.ref_manhattan.median_rank}</td><td>{s.ref_manhattan.mrr.toFixed(2)}</td></tr>
+                  <tr><td>Text (15)</td><td>Agreement</td><td>{s.text_agreement.top1}/15</td><td>{s.text_agreement.top5}/15</td><td>{s.text_agreement.median_rank}</td><td>{s.text_agreement.mrr.toFixed(2)}</td></tr>
+                  <tr><td>Text (15)</td><td>Manhattan</td><td>{s.text_manhattan.top1}/15</td><td>{s.text_manhattan.top5}/15</td><td>{s.text_manhattan.median_rank}</td><td>{s.text_manhattan.mrr.toFixed(2)}</td></tr>
+                </tbody>
+              </table>
+              <p class="caption">
+                Absent holdouts ({bench.absent.map((a) => a.target).join(", ")}): <strong>{s.absent_abstained}/{s.absent_total} abstained</strong> (none p = 0.95–1.00).
+                Cross-style verifier: <strong>{s.ref_verified_correct}/{s.ref_verified_total} accepted</strong> (backpack missed Agreement top-5 and abstained cleanly).
+              </p>
+              <p class="caption">
+                Icons from Lucide (ISC license). Total live spend for indexing ({index.meta.indexing.requests} calls, ${index.meta.indexing.cost_usd.toFixed(5)}) + {s.query_usage.requests} queries/verifications (${s.query_usage.cost_usd.toFixed(5)}): ${(index.meta.indexing.cost_usd + s.query_usage.cost_usd).toFixed(5)}.
+              </p>
+            </div>
+          </details>
+        </aside>
+
+        <section class="traits">
+          <div class="traits-head">
+            <div>
+              <h2>Visual traits (frozen)</h2>
+              <p class="caption" id="traits-caption">Adjust any of the 16 frozen traits to rerank all 150 Lucide icons.</p>
+            </div>
+            <div class="actions">
+              <button type="button" class="btn" id="dna-reset">Reset traits</button>
+            </div>
+          </div>
+          <div class="trait-grid" id="dna-grid">
+            {TRAITS.map((t, j) => (
+              <div class="trait" title={t.question.replace("{x}", "the icon")}>
+                <span class="name">{t.label}</span>
+                <div class="slider" style={`--v:${first.dna[j]}`}>
+                  <i class="mark"></i>
+                  <input type="range" min="0" max="100" step="1" autocomplete="off" value={Math.round(first.dna[j] * 100)} aria-label={t.label} />
+                </div>
+                <span class="val">{first.dna[j].toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      import "../lib/lucide";
+    </script>
+  </body>
+</html>
+
+<style>
+  .page { max-width: 1440px; margin: 0 auto; padding: 0 40px 48px; }
+  .head {
+    display: flex; justify-content: space-between; align-items: flex-end;
+    flex-wrap: wrap; gap: 12px 24px;
+    padding: 20px 0 16px;
+  }
+  h1 { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.04em; }
+  h2 { font-size: 14px; line-height: 20px; font-weight: 550; color: var(--secondary); }
+  .sub { margin-top: 2px; color: var(--secondary); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-areas: "view search" "stage rail" "traits traits";
+    column-gap: 28px;
+    align-items: start;
+  }
+  .bar { display: flex; align-items: center; gap: 16px; height: 36px; margin-bottom: 12px; min-width: 0; }
+  .bar-view { grid-area: view; }
+  .bar-search { grid-area: search; }
+  .rail { grid-area: rail; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+  .hint-atlas, :global(:root:has([name="view"][value="atlas"]:checked)) .hint-grid { display: none; }
+  :global(:root:has([name="view"][value="atlas"]:checked)) .hint-atlas { display: inline; }
+
+  .stage {
+    grid-area: stage; position: relative; overflow: hidden;
+    background: var(--artwork); border: 1px solid var(--line); border-radius: 12px;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .tooltip {
+    position: absolute; top: 0; left: 0; pointer-events: none; white-space: nowrap;
+    padding: 4px 8px; border-radius: 6px; background: var(--raised); border: 1px solid var(--line);
+    font-size: 12px; line-height: 18px;
+  }
+
+  .result-block { display: flex; flex-direction: column; gap: 6px; }
+  .qgroup { display: flex; flex-direction: column; gap: 8px; }
+  .qgroup .chip { height: 28px; padding: 0 10px; font-size: 12px; }
+  .sec-head { display: flex; justify-content: space-between; align-items: center; }
+
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; }
+  .match {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+    transition: transform var(--press) ease;
+  }
+  .match:active { transform: scale(0.98); }
+  .match .thumb {
+    width: 100%; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 6px;
+    transition: border-color var(--hover-t) ease;
+  }
+  .match:hover .thumb { border-color: var(--line-strong); }
+  .match.lead .thumb { border-color: var(--text); }
+  .match.target .thumb { border-color: var(--accent); }
+  .match.sel .thumb { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .match-cap { display: flex; justify-content: space-between; gap: 4px; font-size: 11px; line-height: 16px; }
+  .match-cap .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pct { color: var(--muted); flex-shrink: 0; }
+
+  .method { border-top: 1px solid var(--line); }
+  summary {
+    display: flex; justify-content: space-between; align-items: center; height: 44px; cursor: pointer; list-style: none;
+    font-size: 13px; line-height: 18px; font-weight: 500; color: var(--secondary);
+  }
+  summary::-webkit-details-marker { display: none; }
+  .method-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; }
+  .btable { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; }
+  .btable th, .btable td { padding: 4px 4px; text-align: left; border-bottom: 1px solid var(--line); }
+  .btable th { color: var(--muted); font-weight: 500; }
+
+  .traits { grid-area: traits; margin-top: 48px; }
+  .traits-head {
+    display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 16px;
+    margin-bottom: 16px;
+  }
+  .trait-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(8, 36px);
+    grid-auto-flow: column; column-gap: 48px;
+  }
+  .trait { display: grid; grid-template-columns: 140px minmax(0, 1fr) 36px; align-items: center; gap: 16px; height: 36px; }
+  .name { font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .val { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--secondary); text-align: right; }
+
+  .slider { position: relative; height: 36px; --inset: 7px; --span: calc(100% - 2 * var(--inset)); }
+  .slider::before, .slider::after {
+    content: ""; position: absolute; left: var(--inset); top: 16px; height: 4px; pointer-events: none;
+  }
+  .slider::before { width: var(--span); border-radius: 2px; background: var(--raised); }
+  .slider::after { width: calc(var(--span) * var(--v)); border-radius: 2px 0 0 2px; background: var(--text); }
+  .mark {
+    display: none; position: absolute; z-index: 1; top: 11px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px;
+    left: calc(var(--inset) + var(--span) * var(--mark, 0)); pointer-events: none;
+    background: var(--accent); transition: left var(--state) var(--ease);
+  }
+  .comparing .mark { display: block; }
+  input[type="range"] {
+    position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; cursor: pointer;
+    -webkit-appearance: none; appearance: none; background: transparent;
+  }
+  input::-webkit-slider-runnable-track { height: 36px; background: transparent; }
+  input::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: 11px; border-radius: 50%;
+    background: var(--text); border: 2px solid var(--canvas);
+  }
+  input::-moz-range-track { height: 36px; background: transparent; }
+  input::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--text); border: 2px solid var(--canvas); }
+
+  @media (max-width: 999px) {
+    .layout { display: flex; flex-direction: column; align-items: stretch; gap: 24px; }
+    .bar { margin-bottom: 0; }
+    .traits { margin-top: 24px; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 0 16px 32px; }
+    .trait-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
+    .trait { grid-template-columns: 120px minmax(0, 1fr) 36px; gap: 12px; }
+  }
+</style>

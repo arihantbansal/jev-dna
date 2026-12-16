@@ -1,0 +1,45 @@
+---
+/** Minimal collection switcher between the challenge wall and the Lucide generalization set. */
+interface Props {
+  active: "wall" | "lucide";
+}
+const { active } = Astro.props;
+---
+
+<nav class="cnav" aria-label="Collection">
+  <a href="/" aria-current={active === "wall" ? "page" : undefined}>Challenge wall</a>
+  <a href="/lucide/" aria-current={active === "lucide" ? "page" : undefined}>Lucide icons</a>
+</nav>
+
+<style>
+  .cnav {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 6px;
+    text-decoration: none;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 500;
+    color: var(--secondary);
+    white-space: nowrap;
+    transition: color var(--hover-t) ease, background-color var(--hover-t) ease;
+  }
+  a:hover { color: var(--text); }
+  a[aria-current="page"] {
+    color: var(--text);
+    background: var(--raised);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+</style>

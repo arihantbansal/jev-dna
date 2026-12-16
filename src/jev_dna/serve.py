@@ -48,8 +48,12 @@ def public_file(raw_path: str, root: Path = DIST) -> str | None:
     rel = _norm_path(raw_path).lstrip("/") or "index.html"
     if any(part.startswith(".") for part in rel.split("/")):
         return None
+    root_res = root.resolve()
     target = (root / rel).resolve()
-    if not target.is_file() or not target.is_relative_to(root.resolve()):
+    if target.is_dir() and target.is_relative_to(root_res):
+        target = (target / "index.html").resolve()
+        rel = rel.rstrip("/") + "/index.html"
+    if not target.is_file() or not target.is_relative_to(root_res):
         return None
     return "/" + rel
 

@@ -23,19 +23,30 @@ BATCH = 6
 SPRITE_CELL = 40
 
 
-def _index_fingerprint() -> str:
+def _index_fingerprint(source_hash: str) -> str:
     payload = {
         "model": MODEL,
         "style": STYLE_NOTE,
         "traits": [(t.key, t.question) for t in TRAITS],
         "seg": (seg_mod.RED_MIN, seg_mod.RED_OVER_GREEN, seg_mod.DILATE, seg_mod.MIN_AREA),
+        "source_sha256": source_hash,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
 
 
-async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Path, fp: str) -> dict:
+def _collection_fingerprint(source_hash: str) -> str:
+    payload = {
+        "model": MODEL,
+        "style": STYLE_NOTE,
+        "traits": [(t.key, t.question) for t in TRAITS],
+        "source_sha256": source_hash,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
+
+
+async def _run_batch(jev: JevClient, png_fn, ids: list[int], path: Path, fp: str) -> dict:
     # PNG encoding is CPU-bound: keep it off the event loop so in-flight requests keep flowing
-    req = await asyncio.to_thread(lambda: dna_request_batch([seg.glyph_png_for_jev(i) for i in ids]))
+    req = await asyncio.to_thread(lambda: dna_request_batch([png_fn(i) for i in ids]))
     resp = await jev.ask(req)
     rec = {
         "fingerprint": fp,
@@ -47,21 +58,19 @@ async def _run_batch(jev: JevClient, seg: Segmentation, ids: list[int], path: Pa
     return rec
 
 
-async def score_wall(seg: Segmentation, cache_dir: Path, batch: int = BATCH, concurrency: int = 12,
-                     limit_batches: int | None = None, log=print) -> list[dict]:
+async def score_items(png_fn, count: int, cache_dir: Path, fp: str, batch: int = BATCH,
+                      concurrency: int = 12, limit_batches: int | None = None, log=print) -> list[dict]:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    fp = _index_fingerprint()
-    starts = list(range(0, len(seg.glyphs), batch))
+    starts = list(range(0, count, batch))
     if limit_batches is not None:
         starts = starts[:limit_batches]
     done, todo = [], []
     for s in starts:
-        ids = list(range(s, min(s + batch, len(seg.glyphs))))
+        ids = list(range(s, min(s + batch, count)))
         path = cache_dir / f"b{batch}_{s:04d}.json"
         if path.exists():
             cached = json.loads(path.read_text())
-            # Legacy batches predate fingerprints.
-            if cached.get("ids") == ids and cached.get("fingerprint", fp) == fp:
+            if cached.get("ids") == ids and cached.get("fingerprint") == fp:
                 done.append(cached)
                 continue
         todo.append((ids, path))
@@ -69,13 +78,19 @@ async def score_wall(seg: Segmentation, cache_dir: Path, batch: int = BATCH, con
     if todo:
         t0 = time.perf_counter()
         async with JevClient(concurrency=concurrency) as jev:
-            tasks = [_run_batch(jev, seg, ids, path, fp) for ids, path in todo]
+            tasks = [_run_batch(jev, png_fn, ids, path, fp) for ids, path in todo]
             for i, fut in enumerate(asyncio.as_completed(tasks), 1):
                 done.append(await fut)
                 if i % 20 == 0 or i == len(tasks):
                     log(f"  {i}/{len(tasks)} batches in {time.perf_counter() - t0:.1f}s")
         log(f"wall time for new batches: {time.perf_counter() - t0:.2f}s")
     return sorted(done, key=lambda r: r["ids"][0])
+
+
+async def score_wall(seg: Segmentation, cache_dir: Path, source_hash: str, batch: int = BATCH, concurrency: int = 12,
+                     limit_batches: int | None = None, log=print) -> list[dict]:
+    fp = _index_fingerprint(source_hash)
+    return await score_items(seg.glyph_png_for_jev, len(seg.glyphs), cache_dir, fp, batch, concurrency, limit_batches, log)
 
 
 def assemble(seg: Segmentation, records: list[dict]) -> dict:
@@ -117,9 +132,11 @@ def build(cache_dir: Path | None = None, out: Path | None = None, batch: int = B
           limit_batches: int | None = None, log=print) -> dict | None:
     cache_dir = cache_dir or DATA / "cache"
     out = out or DATA / "dna_index.json"
-    seg = segment(ASSETS / "challenge.jpg")
+    source = ASSETS / "challenge.jpg"
+    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    seg = segment(source)
     log(f"segmented {len(seg.glyphs)} glyphs")
-    records = asyncio.run(score_wall(seg, cache_dir, batch, concurrency, limit_batches, log))
+    records = asyncio.run(score_wall(seg, cache_dir, source_hash, batch, concurrency, limit_batches, log))
     if limit_batches is not None:
         for r in records:
             log(json.dumps(r["usage"]))

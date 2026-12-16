@@ -1,10 +1,10 @@
 # JevDNA
 
-**Zero-embedding cross-modal visual search and an information-theoretic Akinator, built entirely from Jev `noul` judgments.**
+**Interpretable cross-modal visual embeddings and an interactive trait-space explorer, built from Jev `noul` judgments without a dedicated embedding API.**
 
-Jev (`jev-latest` → `jev-1.14.0`) has no embedding endpoint and generates no free text. It answers typed questions with soft probabilities, and one request can carry many of them. JevDNA treats 16 generic yes/no visual questions as a coordinate system. It asks all 16 about every glyph on the puzzle wall (`assets/challenge.jpg`, 1,458 pink glyphs), which turns each glyph into a 16-dimensional probability vector, its "Visual DNA". Any query becomes the same 16 numbers in **one** Jev call, whether it is a reference image, a sentence, or a doodle. Matching then scores all 1,458 glyphs offline in under a millisecond under an independent-trait agreement model with a uniform prior.
+Jev (`jev-latest` → `jev-1.14.0`) has no embedding endpoint and generates no free text. It answers typed questions with soft probabilities, and one request can carry many of them. JevDNA uses 16 generic yes/no visual questions as an explicit, human-readable coordinate system. Asking all 16 about every glyph on the puzzle wall (`assets/challenge.jpg`, 1,458 pink glyphs) turns each glyph into a 16-dimensional interpretable embedding ("Visual DNA"). Any query becomes the same 16 numbers in **one** Jev call, whether it is a reference image, a sentence, or a doodle. Matching then scores all 1,458 glyphs offline in under a millisecond under an independent-trait agreement model with a uniform prior.
 
-No CLIP, no embeddings, no pixel descriptors, no templates, no hole counting, and no logo-specific rules ([`traits.py`](src/jev_dna/traits.py)).
+No CLIP, no embedding endpoint, no pixel descriptors, no templates, no hole counting, and no logo-specific rules ([`traits.py`](src/jev_dna/traits.py)). The exact same frozen 16 traits also index and search an independent collection of **150 public Lucide icons** (white-on-black, zero color-mask segmentation) below.
 
 ## Results (measured live, `jev-1.14.0`)
 
@@ -22,13 +22,13 @@ The [offline replay tests](tests/test_offline_replay.py) locate the TypeSafe log
 
 *(Separately observed during an interactive web smoke test, not committed as a trace: a second live logo query also ranked #948 #1 with a 0.509-nat margin; run-to-run noul variation was roughly ±0.03.)*
 
-**6-trait ablation (defending against trait-selection bias).** Several traits (`is_3d_isometric`, `taller_than_wide`, `wireframe_hollow`, `interlocking_stacked`, `letter_like`, `multiple_windows`) overlap with the TypeSafe logo's visual structure. Neutralizing **all six** of them to `0.5` simultaneously (tested automatically in [`tests/test_offline_replay.py`](tests/test_offline_replay.py)) still leaves **#948 ranked #1 / 1,458** on all three logo queries:
+**Exhaustive 6-trait ablation (defending against trait-selection bias).** Several traits (`is_3d_isometric`, `taller_than_wide`, `wireframe_hollow`, `interlocking_stacked`, `letter_like`, `multiple_windows`) overlap with the TypeSafe logo's visual structure. Neutralizing **all six** of them to `0.5` simultaneously still leaves **#948 ranked #1 / 1,458** on all three logo queries. More strongly, testing **every possible $\binom{16}{6} = 8,008$ six-trait subset** (verified in [`tests/test_offline_replay.py`](tests/test_offline_replay.py)) shows the result does not depend on any cherry-picked subset:
 
-| Ablated query (10 remaining generic traits only) | Rank of #948 / 1,458 | Margin #1 vs #2 |
-|---|---|---|
-| `typesafe_logo.png` (decoupled) | **1** | 0.263 nats (1.30×) |
-| English text description | **1** | 0.238 nats (1.27×) |
-| Doodle drawn from memory | **1** | 0.213 nats (1.24×) |
+| Ablation (10 remaining traits, all 1,458 glyphs) | Named 6 dropped: rank / margin | All 8,008 six-trait drops: unique #1 | All 8,008 drops: top-5 (worst rank) |
+|---|---|---|---|
+| `typesafe_logo.png` (decoupled) | **#1** · 0.263 nats (1.30×) | **98.35%** (7,876 / 8,008) | **100.00%** (worst #5) |
+| English text description | **#1** · 0.238 nats (1.27×) | **91.45%** (7,323 / 8,008) | **99.85%** (worst #8) |
+| Doodle drawn from memory | **#1** · 0.213 nats (1.24×) | **100.00%** (8,008 / 8,008) | **100.00%** (worst #1) |
 
 **Honest caveat on margins & posteriors.** Because visual traits are correlated, normalized softmax weights are model-implied posteriors under an independence assumption rather than calibrated real-world probabilities. Against all 1,458 glyphs the runner-up is #823, another isometric hexagon icon, and the margin is 0.54–0.75 nats. The ranking is right, but the 16-trait vector alone is not decisive. That is why the optional verification step exists:
 
@@ -43,17 +43,38 @@ The two verification calls used **2,553** (with target) and **2,552** (target re
 
 - Witness = live logo DNA: 1,458-glyph retrieval entropy drops **10.51 → 4.27 bits** after all 16 questions. #948 leads from question 3 onward (earlier steps have ties across identical trait buckets) and finishes at 31.1 % model posterior. Separately, the recorded 6-way verification `Choice` over the top-5 + `none` picks #948 at p = 0.97 (**0.19 bits** of 6-way Choice entropy — a separate distribution from the 1,458-glyph retrieval posterior).
 - Witness = #948's own DNA: 10.51 → 2.85 bits.
-- All 1,458 glyphs as self-witnesses: the target finishes top-1 in 14.7 % of games, top-5 in 34.9 %, top-20 in 58.5 % (median rank 14), with a mean final entropy of 9.50 bits. Most of the wall consists of near-identical donuts and flowers that 16 coarse traits cannot tell apart. Distinctive glyphs like the logo separate well. We report this number rather than hide it.
+- All 1,458 glyphs as self-witnesses: the target finishes top-1 in 14.7 % of games, top-5 in 34.9 %, top-20 in 58.5 % (median rank 14), with a mean final entropy of 9.50 bits. Most of the wall consists of near-identical donuts and flowers that 16 coarse traits cannot tell apart, **and** the agreement score `q·p + (1−q)(1−p)` is linear in `p` so a soft query value (e.g. `0.7`) scores higher against an extreme exemplar (`0.98`, score `0.692`) than against itself (`0.7`, score `0.58`). Because of that property, extreme glyph `#52` wins 203/1,458 self-witness games even though all 1,458 DNA vectors are distinct. Treat Guess as an interactive trait-space explorer rather than a unique-ID lookup; as shown on the Lucide benchmark below, Manhattan distance (`−Σ|q − p|`) avoids this extreme-exemplar pull.
+
+## Independent generalization: 150 public Lucide icons (zero segmentation, same frozen 16 traits)
+
+To test whether the 16 traits generalize outside the TypeSafe challenge wall (and without pink-mask segmentation), we sampled **150 single-word icons** deterministically (`random.Random(42)`) from [`lucide-static`](https://lucide.dev/) (ISC license), rendered them **white-on-black**, and indexed all 150 with the **exact same frozen `traits.py`** (`25` Jev calls, `1.30 s` wall time, `$0.00491`). We then evaluated three blind splits (no peeking at DNA, no trait edits):
+
+1. **Cross-style reference queries (5 icons, `icons[5 + 30*i]`):** rendered inverted **dark-on-light** with **1.4× thicker stroke**, queried decoupled in 1 call each, then verified with Choice+Noul over Agreement top-5.
+2. **Blind plain-English text queries (15 icons, every 10th alphabetically):** written from standard icon concepts before indexing, 1 call each.
+3. **Absent holdouts (3 icons outside the 150-icon set, `random.Random(43)`: `atom`, `eye`, `spline`):** queried decoupled and passed through the Choice+Noul verifier over top-5 + `none`.
+
+| Lucide split (150 icons, random chance Top-1 = 0.7%, Top-5 = 3.3%) | Metric | Top-1 | Top-5 | Top-10 | Median rank | MRR |
+|---|---|---:|---:|---:|---:|---:|
+| Cross-style inverted reference (5 icons) | Agreement | 3 / 5 | 4 / 5 | 5 / 5 | 1.0 | 0.68 |
+| Cross-style inverted reference (5 icons) | **Manhattan L1** | **4 / 5** | **5 / 5** | **5 / 5** | **1.0** | **0.90** |
+| Blind plain-English text (15 icons) | Agreement | 6 / 15 | 8 / 15 | 8 / 15 | 4.0 | 0.46 |
+| Blind plain-English text (15 icons) | **Manhattan L1** | **6 / 15** | **9 / 15** | **10 / 15** | **2.0** | **0.51** |
+
+- **Verification & abstention:** On the 5 cross-style references, the Choice+Noul verifier accepted **4 / 5** (`crosshair`, `helicopter`, `percent`, `terminal`) and cleanly abstained on `backpack` because Agreement ranked it #6 (just outside top-5; Manhattan L1 ranked `backpack` #1). On the 3 absent holdouts (`atom`, `eye`, `spline`), the verifier abstained on **3 / 3** (`choice = none`, `none p = 0.95–1.00`, `max noul ≤ 0.04`).
+- **Metric insight:** Manhattan L1 (`−Σ|q − p|`) beats independent-trait agreement on both splits because it rewards matching soft probabilities rather than pulling toward extreme `{0, 1}` vectors.
+- **Honest failures:** On the 15 blind text queries, geometric shapes hit #1 immediately (`blend`, `frame`, `grid`, `loader`, `octagon`, `soup`; `drill` #1 under L1), while semantic-category icons with generic silhouettes missed badly (`camera` ranked #30/#46 behind `joystick`, `computer`, `gamepad`; `turtle` ranked #33/#49 behind `wind`, `pointer`, `bean`). 16 coarse geometric traits capture visual structure, not fine-grained object identity.
 
 ## Cost
 
-Committed artifacts in `data/` substantiate **254 live requests** and **1,150,194 input tokens** (**$0.04831** at $0.042 / 1M input tokens; output tokens are free per [docs](https://docs.typesafe.ai/models)):
+Committed artifacts in `data/` substantiate **310 live requests** and **1,305,195 input tokens** (**$0.05483** at $0.042 / 1M input tokens; output tokens are free per [docs](https://docs.typesafe.ai/models)):
 
 | Phase | Requests | Nouls / other | Input tokens | Cost (committed) |
 |---|---|---|---|---|
 | Index the wall (`data/dna_index.json`): 6 glyphs × 16 traits per request | 243 | 23,328 nouls | 1,136,692 | $0.04774 |
-| Demo traces (`data/demo_traces.json`): logo, 5 texts, 3 doodles, 2 verifications | 11 | 154 nouls + 2 choices | 13,502 | $0.00057 |
-| **Subtotal substantiated by committed traces** | **254** | | **1,150,194** | **$0.04831** |
+| Wall demo traces (`data/demo_traces.json`): logo, 5 texts, 3 doodles, 2 verifications | 11 | 154 nouls + 2 choices | 13,502 | $0.00057 |
+| Index 150 Lucide icons (`data/lucide/dna_index.json`): 6 icons × 16 traits per request | 25 | 2,400 nouls | 116,931 | $0.00491 |
+| Lucide benchmark (`data/lucide/benchmark.json`): 15 texts, 5 refs, 3 absent, 8 verifications | 31 | 408 nouls + 8 choices | 38,070 | $0.00161 |
+| **Subtotal substantiated by committed traces** | **310** | | **1,305,195** | **$0.05483** |
 
 Separately observed during development (not committed as traces): a 2-request dry run (5,926 input tokens, $0.00025) and a 3-request live web smoke test (≈4,600 input tokens, ≈$0.0002), bringing total development spend to ≈$0.049 across 259 calls. Initial wall indexing took 29.8 s (observed live before moving CPU-bound PNG encoding to a worker thread in `indexer.py`, which has not been re-timed because batches were cached).
 
@@ -98,13 +119,14 @@ The app imports `data/dna_index.json`, `data/demo_traces.json`, `data/atlas.json
 - **Text:** five recorded queries, plus free text when live.
 - **Sketch:** a pink-on-black pad, plus three recorded doodles that redraw stroke by stroke, then rank.
 - **Akinator:** the target can be the TypeSafe logo, #948, a selected glyph, a random hidden glyph, or you as the witness. The panel shows live entropy, effective candidates (2^H), the expected-IG for the next question and the target's rank. Auto-play is available.
+- **Lucide icons (`/lucide/`):** switches to the 150-icon Lucide generalization benchmark with Grid ↔ Semantic Atlas morph, Agreement vs Manhattan L1 toggle, all 5 cross-style reference queries, all 15 blind text queries, absent holdout abstention results, and the same 16 interactive trait sliders.
 
 ## Reproduce
 
 ```bash
 uv sync
-uv run pytest -q                                # 14 tests covering segmentation, Bayesian scoring, six-trait ablation,
-                                                # Akinator, verifier decisions, offline replay and web/dist confinement
+uv run pytest -q                                # 17 tests covering segmentation, Bayesian scoring, 8,008-subset ablation,
+                                                # cache fingerprinting, Akinator, verifier, Lucide replay and dist confinement
 uv run jev-dna segment --at 1186 614            # 1458 glyphs; glyph under (1186,614): 948  (scoring only)
 uv run jev-dna akinator                         # offline Akinator with the recorded logo DNA as witness
 uv run jev-dna akinator --interactive           # you answer: y / py / ? / pn / n

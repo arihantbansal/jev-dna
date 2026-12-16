@@ -93,7 +93,7 @@ async def _cached(jev_factory, name: str, req_fn) -> dict:
     fp = _req_fingerprint(req)
     if path.exists():
         rec = json.loads(path.read_text())
-        if "fingerprint" not in rec or rec["fingerprint"] == fp:
+        if rec.get("fingerprint") == fp:
             return rec
     jev = await jev_factory()
     resp = await jev.ask(req)

@@ -1,6 +1,10 @@
+import asyncio
+import json
+
 import numpy as np
 import pytest
 
+from jev_dna import indexer
 from jev_dna.search import Akinator, expected_info_gain, rank, verdict
 
 
@@ -42,3 +46,36 @@ def test_verifier_requires_a_valid_choice_and_corroborating_match(choice, probab
     result = verdict(answers, [3, 7])
     assert result["accepted_glyph"] == expected
     assert result["abstained"] is (expected is None)
+
+
+def test_index_cache_rejects_mismatched_source_hash_and_unfingerprinted_batches(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeClient:
+        def __init__(self, concurrency=12): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def ask(self, req):
+            calls.append(req)
+            class Resp:
+                answers = {k: {"noul": 0.5} for k in req.questions}
+                def usage(self): return {"model": "fake", "questions": len(req.questions), "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.0, "latency_s": 0.0}
+            return Resp()
+
+    monkeypatch.setattr(indexer, "JevClient", FakeClient)
+    monkeypatch.setattr(indexer, "dna_request_batch", lambda pngs: type("R", (), {"questions": {f"g{k}.{t.key}": {} for k in range(len(pngs)) for t in indexer.TRAITS}})())
+
+    # Legacy un-fingerprinted cache must not be reused.
+    (tmp_path / "b2_0000.json").write_text(json.dumps({"ids": [0, 1], "dna": [[0.1] * 16, [0.2] * 16], "usage": {}}))
+    fp_a = indexer._index_fingerprint("hash_a")
+    fp_b = indexer._index_fingerprint("hash_b")
+    assert fp_a != fp_b
+
+    asyncio.run(indexer.score_items(lambda i: b"png", 2, tmp_path, fp_a, batch=2, log=lambda *a: None))
+    assert len(calls) == 1
+    # Same fingerprint hits cache cleanly.
+    asyncio.run(indexer.score_items(lambda i: b"png", 2, tmp_path, fp_a, batch=2, log=lambda *a: None))
+    assert len(calls) == 1
+    # Changing source hash invalidates cache.
+    asyncio.run(indexer.score_items(lambda i: b"png", 2, tmp_path, fp_b, batch=2, log=lambda *a: None))
+    assert len(calls) == 2
