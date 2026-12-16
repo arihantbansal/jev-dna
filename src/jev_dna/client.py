@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import json
 import os
 import random
 import time
@@ -38,6 +40,32 @@ class Request:
         if self.assets:
             body["assets"] = self.assets
         return body
+
+
+def req_fingerprint(req: Request, model: str = MODEL) -> str:
+    """Canonical SHA-256 fingerprint of a Jev request (including model and image contents)."""
+    key_map: dict[str, str] = {}
+    canon_assets: dict[str, dict] = {}
+    for key, asset in sorted(req.assets.items()):
+        digest = hashlib.sha256(json.dumps(asset, sort_keys=True).encode()).hexdigest()[:12]
+        cname = f"asset_{digest}"
+        key_map[key] = cname
+        canon_assets[cname] = asset
+
+    def _canon(obj):
+        if isinstance(obj, str):
+            out = obj
+            for old, new in key_map.items():
+                out = out.replace(old, new)
+            return out
+        if isinstance(obj, list):
+            return [_canon(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: _canon(v) for k, v in obj.items()}
+        return obj
+
+    payload = {"model": model, "state": _canon(req.state), "questions": _canon(req.questions), "assets": canon_assets}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
 @dataclass

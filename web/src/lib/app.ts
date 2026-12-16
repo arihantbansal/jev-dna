@@ -328,7 +328,7 @@ const textInput = $<HTMLInputElement>("text-input");
 
 function replayText(t: (typeof TEXT_EXAMPLES)[number]) {
   textInput.value = t.query;
-  notice("text", "");
+  notice("text", "Recorded example.");
   setPressed(textChips, t.key);
   showSearch("text", t, startWork());
 }
@@ -352,6 +352,7 @@ $("text-form").addEventListener("submit", (e) => {
     const r = await api<LiveDNA>("/api/dna", { text }, signal);
     if (signal.aborted) return;
     setPressed(textChips, null);
+    notice("text", "Live Jev result.");
     await showSearch("text", r, signal);
   });
 });
@@ -410,7 +411,7 @@ function paintDoodle(d: Doodle, n: number) {
 
 async function replayDoodle(d: Doodle) {
   const signal = startWork();
-  notice("sketch", "");
+  notice("sketch", "Recorded predefined sketch.");
   setPressed(doodleChips, d.key);
   const total = d.strokes.reduce((n, s) => n + s.length, 0);
   await tween(900, (t) => paintDoodle(d, Math.floor(t * total)), signal, "linear");
@@ -436,6 +437,7 @@ $("sketch-go").addEventListener("click", (e) => {
     const r = await api<LiveDNA>("/api/dna", { image_png_b64: sketch.toDataURL("image/png") }, signal);
     if (signal.aborted) return;
     setPressed(doodleChips, null);
+    notice("sketch", "Live Jev result.");
     await showSearch("sketch", r, signal);
   });
 });

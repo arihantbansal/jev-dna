@@ -1,7 +1,7 @@
 [project]
 name = "jev-dna"
 version = "0.1.0"
-description = "Zero-embedding cross-modal visual search and information-theoretic Akinator built on Jev System One nouls"
+description = "Interpretable cross-modal visual embeddings and trait-space explorer built on Jev System One nouls"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

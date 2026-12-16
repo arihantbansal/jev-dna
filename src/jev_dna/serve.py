@@ -39,23 +39,42 @@ def _decode_png(b64: str) -> bytes:
     return jev_png(base64.b64decode(b64, validate=True))
 
 
-def _norm_path(raw_path: str) -> str:
-    return posixpath.normpath(unquote(urlsplit(raw_path).path))
+def _norm_path(raw_path: str) -> str | None:
+    path = unquote(urlsplit(raw_path).path)
+    if "\x00" in path:
+        return None
+    return posixpath.normpath(path)
 
 
 def public_file(raw_path: str, root: Path = DIST) -> str | None:
     """The URL path to serve for a request, or None unless it names a regular, non-hidden file inside root."""
-    rel = _norm_path(raw_path).lstrip("/") or "index.html"
+    norm = _norm_path(raw_path)
+    if norm is None:
+        return None
+    rel = norm.lstrip("/") or "index.html"
     if any(part.startswith(".") for part in rel.split("/")):
         return None
     root_res = root.resolve()
-    target = (root / rel).resolve()
-    if target.is_dir() and target.is_relative_to(root_res):
-        target = (target / "index.html").resolve()
-        rel = rel.rstrip("/") + "/index.html"
-    if not target.is_file() or not target.is_relative_to(root_res):
+    try:
+        target = (root / rel).resolve()
+        if target.is_dir() and target.is_relative_to(root_res):
+            target = (target / "index.html").resolve()
+            rel = rel.rstrip("/") + "/index.html"
+        if not target.is_file() or not target.is_relative_to(root_res):
+            return None
+    except ValueError:
         return None
     return "/" + rel
+
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _valid_host(host_header: str | None) -> bool:
+    if not host_header:
+        return False
+    parsed = urlsplit(f"http://{host_header}")
+    return parsed.hostname in LOCAL_HOSTS
 
 
 def _same_origin(origin_or_ref: str | None, host_header: str | None) -> bool:
@@ -98,8 +117,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         norm = _norm_path(self.path)
+        if norm is None:
+            return self._json({"error": "invalid request path"}, HTTPStatus.BAD_REQUEST)
         try:
             host = self.headers.get("Host")
+            if not _valid_host(host):
+                return self._json({"error": "invalid Host header"}, HTTPStatus.FORBIDDEN)
             if not _same_origin(self.headers.get("Origin"), host) or not _same_origin(self.headers.get("Referer"), host):
                 return self._json({"error": "cross-origin POST rejected"}, HTTPStatus.FORBIDDEN)
             ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()

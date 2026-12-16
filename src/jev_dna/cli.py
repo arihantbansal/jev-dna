@@ -50,6 +50,14 @@ def cmd_demo(_):
     record()
 
 
+def cmd_lucide(a):
+    from .lucide_bench import run
+    png_dir = Path(a.png_dir)
+    if not (png_dir / "manifest.json").exists():
+        raise SystemExit(f"Missing {png_dir / 'manifest.json'}. First run:\n  uv run python scripts/render_lucide.py --out {png_dir}")
+    run(png_dir, concurrency=a.concurrency)
+
+
 def cmd_text(a):
     _print_ranking(*_live_dna(dna_request_text(a.description)), a.k)
 
@@ -102,6 +110,10 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(fn=cmd_index)
     s = sub.add_parser("demo", help="live: record logo/text/sketch/verification traces and the atlas")
     s.set_defaults(fn=cmd_demo)
+    s = sub.add_parser("lucide", help="live: index and evaluate the 150-icon Lucide generalization benchmark")
+    s.add_argument("--png-dir", default="data/cache/lucide_pngs", help="directory produced by scripts/render_lucide.py")
+    s.add_argument("--concurrency", type=int, default=10)
+    s.set_defaults(fn=cmd_lucide)
     s = sub.add_parser("text", help="live: search the wall with a plain-English description")
     s.add_argument("description")
     s.add_argument("-k", type=int, default=10)

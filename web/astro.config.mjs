@@ -15,6 +15,7 @@ export default defineConfig({
           repo("data/demo_traces.json"),
           repo("data/atlas.json"),
           repo("data/sprites.png"),
+          repo("data/lucide"),
           repo("assets/typesafe_logo.png"),
         ],
       },

@@ -2,27 +2,29 @@ import index from "../../../data/lucide/dna_index.json";
 import atlas from "../../../data/lucide/atlas.json";
 import bench from "../../../data/lucide/benchmark.json";
 import spritesUrl from "../../../data/lucide/sprites.png?url";
+import { LUCIDE_GLYPHS as GLYPHS, LUCIDE_N as N, rankOf, scoreLucide, type Metric } from "./lucide-score";
 import { tween } from "./tween";
 
-const EPS = 0.02;
-const GLYPHS = index.glyphs;
-const TRAITS = index.meta.traits;
-const N = GLYPHS.length;
-const NT = TRAITS.length;
+const refImages = import.meta.glob<string>("../../../data/lucide/refs/*.png", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
+const refUrl = (name: string) => refImages[`../../../data/lucide/refs/${name}.png`] ?? "";
+
 const [IMG_W, IMG_H] = index.meta.image_size;
 const { cell: CELL, cols: COLS } = index.meta.sprites;
 
-type Metric = "agreement" | "manhattan";
 type QueryItem =
-  | { kind: "ref"; target: string; target_id: number; label: string; desc: string; dna: readonly number[]; verification: (typeof bench.reference)[number]["verification"] }
-  | { kind: "text"; target: string; target_id: number; label: string; desc: string; dna: readonly number[] };
+  | { kind: "ref"; target: string; target_id: number; refImg: string; desc: string; dna: readonly number[]; verification: (typeof bench.reference)[number]["verification"] }
+  | { kind: "text"; target: string; target_id: number; desc: string; dna: readonly number[] };
 
 const QUERIES: QueryItem[] = [
   ...bench.reference.map((r) => ({
     kind: "ref" as const,
     target: r.target,
     target_id: r.target_id,
-    label: r.target,
+    refImg: refUrl(r.target),
     desc: `Cross-style reference: ${r.style.replace("1.4x", "1.4×")}.`,
     dna: r.dna,
     verification: r.verification,
@@ -31,38 +33,12 @@ const QUERIES: QueryItem[] = [
     kind: "text" as const,
     target: t.target,
     target_id: t.target_id,
-    label: t.target,
     desc: `“${t.query}”`,
     dna: t.dna,
   })),
 ];
 
-function scoreAll(q: readonly number[], metric: Metric) {
-  const scores = new Float64Array(N);
-  let max = -Infinity;
-  for (let i = 0; i < N; i++) {
-    const p = GLYPHS[i].dna;
-    let s = 0;
-    if (metric === "manhattan") {
-      for (let j = 0; j < NT; j++) s -= Math.abs(q[j] - p[j]);
-    } else {
-      for (let j = 0; j < NT; j++) {
-        const qj = Math.min(1 - EPS, Math.max(EPS, q[j]));
-        const pj = Math.min(1 - EPS, Math.max(EPS, p[j]));
-        s += Math.log(qj * pj + (1 - qj) * (1 - pj));
-      }
-    }
-    scores[i] = s;
-    if (s > max) max = s;
-  }
-  const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => scores[b] - scores[a] || a - b);
-  return { order, scores };
-}
-
-function rankOf(order: number[], id: number) {
-  return order.indexOf(id) + 1;
-}
-
+const INITIAL_QUERY = Math.max(0, QUERIES.findIndex((q) => q.kind === "ref" && q.target === "crosshair"));
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const canvas = $<HTMLCanvasElement>("stage-canvas");
@@ -75,6 +51,7 @@ const resTitle = $("res-title");
 const resSub = $("res-sub");
 const resDesc = $("res-desc");
 const resVerify = $("res-verify");
+const resRef = $<HTMLImageElement>("res-ref");
 const chipBtns = [...document.querySelectorAll<HTMLButtonElement>(".qchip")];
 const matchBtns = [...matchesEl.querySelectorAll<HTMLButtonElement>(".match")];
 const sliderRows = [...dnaGrid.querySelectorAll<HTMLElement>(".trait")].map((row, j) => ({
@@ -89,16 +66,15 @@ const sprite = new Image();
 sprite.src = spritesUrl;
 
 let metric: Metric = "agreement";
-let activeQueryIdx = 0;
-let dna: number[] = [...QUERIES[0].dna];
+let activeQueryIdx = INITIAL_QUERY;
+let dna: number[] = [...QUERIES[INITIAL_QUERY].dna];
 let edited = false;
 let selected: number | null = null;
 let hovered: number | null = null;
 let morph = 0;
 let morphCtrl: AbortController | null = null;
-let lastRanking = scoreAll(dna, metric);
+let lastRanking = scoreLucide(dna, metric);
 
-// Normalized positions for grid and atlas views
 const gridPos = GLYPHS.map((g) => [(g.bbox[0] + g.bbox[2] / 2) / IMG_W, (g.bbox[1] + g.bbox[3] / 2) / IMG_H]);
 const atlasPos = atlas.tsne;
 
@@ -112,7 +88,8 @@ function resize() {
 }
 
 function posOf(i: number, w: number, h: number): [number, number] {
-  const padX = 28, padY = 24;
+  const padX = w < 500 ? 16 : 28;
+  const padY = w < 500 ? 14 : 24;
   const gx = gridPos[i][0] * w;
   const gy = gridPos[i][1] * h;
   const ax = padX + atlasPos[i][0] * (w - 2 * padX);
@@ -130,10 +107,13 @@ function draw() {
   const topSet = new Set(lastRanking.order.slice(0, 8));
   const lead = lastRanking.order[0];
   const targetId = edited ? null : QUERIES[activeQueryIdx].target_id;
-  const sz = Math.max(22, Math.min(44, (w / COLS) * 0.62));
+  const compact = w < 500;
+  const sz = compact
+    ? Math.max(15, Math.min(22, (w / COLS) * 0.72))
+    : Math.max(22, Math.min(44, (w / COLS) * 0.62));
 
-  // Cluster labels in atlas view
-  if (morph > 0.35) {
+  // Hide overlapping cluster labels on narrow mobile canvases
+  if (morph > 0.35 && !compact) {
     ctx.save();
     ctx.globalAlpha = Math.min(1, (morph - 0.35) / 0.65) * 0.5;
     ctx.fillStyle = "#a1a1aa";
@@ -176,12 +156,13 @@ function setSpriteCell(el: HTMLElement, id: number) {
 }
 
 function render() {
-  lastRanking = scoreAll(dna, metric);
+  lastRanking = scoreLucide(dna, metric);
   const q = QUERIES[activeQueryIdx];
   const lead = lastRanking.order[0];
   const targetRank = rankOf(lastRanking.order, q.target_id);
 
   if (edited) {
+    resRef.hidden = true;
     resTitle.textContent = GLYPHS[lead].name;
     resSub.textContent = `Top match (${metric === "agreement" ? "Agreement" : "Manhattan L1"}) · custom traits`;
     resDesc.textContent = "Traits edited manually.";
@@ -191,32 +172,41 @@ function render() {
     resSub.textContent = `Ranked #${targetRank} of ${N} (${metric === "agreement" ? "Agreement" : "Manhattan L1"})`;
     resDesc.textContent = q.desc;
     if (q.kind === "ref") {
+      resRef.hidden = !q.refImg;
+      if (q.refImg) {
+        resRef.src = q.refImg;
+        resRef.alt = `Cross-style inverted reference for ${q.target}`;
+      }
       const v = q.verification;
       const probs = v.choice_probabilities as Record<string, number>;
       resVerify.hidden = false;
       resVerify.textContent = v.accepted_glyph === q.target_id
         ? `Verifier accepted ${q.target} (Choice p = ${Math.round((probs[v.choice] ?? 0) * 100)}%, Noul ${Math.max(...v.same_design_nouls).toFixed(2)}).`
-        : `Verifier abstained on Agreement top-5 (target ranked #${rankOf(scoreAll(q.dna, "agreement").order, q.target_id)}; none p = ${Math.round((probs.none ?? 0) * 100)}%).`;
+        : `Verifier abstained on Agreement top-5 (target ranked #${rankOf(scoreLucide(q.dna, "agreement").order, q.target_id)}; none p = ${Math.round((probs.none ?? 0) * 100)}%).`;
     } else {
+      resRef.hidden = true;
       resVerify.hidden = true;
     }
   }
 
   matchBtns.forEach((btn, idx) => {
     const id = lastRanking.order[idx];
+    const name = GLYPHS[id].name;
     btn.dataset.id = String(id);
     btn.classList.toggle("lead", idx === 0);
     btn.classList.toggle("sel", id === selected);
     btn.classList.toggle("target", !edited && id === q.target_id);
     const thumb = btn.querySelector<HTMLElement>(".thumb")!;
+    thumb.dataset.glyph = String(id);
+    thumb.title = name;
     setSpriteCell(thumb, id);
-    btn.querySelector<HTMLElement>(".id")!.textContent = GLYPHS[id].name;
+    btn.querySelector<HTMLElement>(".id")!.textContent = name;
     btn.querySelector<HTMLElement>(".pct")!.textContent = `#${idx + 1}`;
   });
 
   dnaGrid.classList.toggle("comparing", selected != null);
   traitsCaption.textContent = selected == null
-    ? "Adjust any of the 16 frozen traits to rerank all 150 Lucide icons."
+    ? `Adjust any of the 16 frozen traits to rerank all ${N} Lucide icons.`
     : `Comparing query traits against ${GLYPHS[selected].name} (pink markers).`;
 
   sliderRows.forEach(({ slider, input, val, j }) => {

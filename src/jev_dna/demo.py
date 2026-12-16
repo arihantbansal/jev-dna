@@ -6,7 +6,6 @@ Every live response is cached under data/cache/, so re-running only recomputes a
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import math
 
@@ -15,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from . import ASSETS, DATA
 from .atlas import atlas
-from .client import JevClient, Request, dna_request_image, dna_request_text, parse_dna
+from .client import JevClient, dna_request_image, dna_request_text, parse_dna, req_fingerprint
 from .search import Index, play, rank, verdict, verify_request
 from .segment import png_bytes, segment
 
@@ -61,36 +60,10 @@ def render_doodle(doodle: dict, side: int = SKETCH_SIDE) -> Image.Image:
     return img
 
 
-def _req_fingerprint(req: Request) -> str:
-    # Canonicalize random per-call asset UUID keys to deterministic content hashes before hashing.
-    key_map: dict[str, str] = {}
-    canon_assets: dict[str, dict] = {}
-    for key, asset in sorted(req.assets.items()):
-        digest = hashlib.sha256(json.dumps(asset, sort_keys=True).encode()).hexdigest()[:12]
-        cname = f"asset_{digest}"
-        key_map[key] = cname
-        canon_assets[cname] = asset
-
-    def _canon(obj):
-        if isinstance(obj, str):
-            out = obj
-            for old, new in key_map.items():
-                out = out.replace(old, new)
-            return out
-        if isinstance(obj, list):
-            return [_canon(x) for x in obj]
-        if isinstance(obj, dict):
-            return {k: _canon(v) for k, v in obj.items()}
-        return obj
-
-    payload = {"state": _canon(req.state), "questions": _canon(req.questions), "assets": canon_assets}
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
-
-
 async def _cached(jev_factory, name: str, req_fn) -> dict:
     path = DATA / "cache" / f"demo_{name}.json"
     req = req_fn()
-    fp = _req_fingerprint(req)
+    fp = req_fingerprint(req)
     if path.exists():
         rec = json.loads(path.read_text())
         if rec.get("fingerprint") == fp:

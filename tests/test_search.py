@@ -79,3 +79,19 @@ def test_index_cache_rejects_mismatched_source_hash_and_unfingerprinted_batches(
     # Changing source hash invalidates cache.
     asyncio.run(indexer.score_items(lambda i: b"png", 2, tmp_path, fp_b, batch=2, log=lambda *a: None))
     assert len(calls) == 2
+
+
+def test_req_fingerprint_tracks_model_prompt_image_and_candidate_order():
+    from jev_dna.client import dna_request_text, req_fingerprint
+    from jev_dna.search import verify_request
+
+    r_text = dna_request_text("a ring")
+    assert req_fingerprint(r_text, model="m1") == req_fingerprint(dna_request_text("a ring"), model="m1")
+    assert req_fingerprint(r_text, model="m1") != req_fingerprint(r_text, model="m2")
+    assert req_fingerprint(r_text) != req_fingerprint(dna_request_text("a star"))
+
+    v1 = verify_request(b"ref", [b"candA", b"candB"])
+    v2 = verify_request(b"ref", [b"candA", b"candB"])
+    v_swapped = verify_request(b"ref", [b"candB", b"candA"])
+    assert req_fingerprint(v1) == req_fingerprint(v2)
+    assert req_fingerprint(v1) != req_fingerprint(v_swapped)

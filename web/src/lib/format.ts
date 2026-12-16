@@ -30,7 +30,7 @@ export function searchSummary(r: Ranking, tab: string, edited: boolean): [id: st
   return [
     `#${top}`,
     tab === "logo" && logoRank !== 1 ? `#${LOGO_GLYPH} is ${ordinal(logoRank).toLowerCase()} of ${count(N)}` : `First of ${count(N)}`,
-    `${pct(r.post[top])} probability · ${ratio.toFixed(2)}× the runner-up${edited ? " · Edited traits" : ""}`,
+    `${pct(r.post[top])} model weight · ${ratio.toFixed(2)}× the runner-up${edited ? " · Edited traits" : ""}`,
   ];
 }
 

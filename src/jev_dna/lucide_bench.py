@@ -17,7 +17,7 @@ from PIL import Image
 
 from . import DATA
 from .atlas import atlas
-from .client import JevClient, dna_request_image, dna_request_text, parse_dna
+from .client import JevClient, dna_request_image, dna_request_text, parse_dna, req_fingerprint
 from .indexer import BATCH, SPRITE_CELL, _collection_fingerprint, score_items
 from .search import Index, rank, verdict, verify_request
 from .traits import TRAITS
@@ -150,10 +150,13 @@ async def _run_benchmark(png_root: Path, cache_dir: Path, concurrency: int = 10,
     async with JevClient(concurrency=concurrency) as jev:
         async def cached_ask(key: str, req) -> dict:
             p = q_cache / f"{key}.json"
+            fp = req_fingerprint(req)
             if p.exists():
-                return json.loads(p.read_text())
+                cached = json.loads(p.read_text())
+                if cached.get("fingerprint") == fp:
+                    return cached
             resp = await jev.ask(req)
-            rec = {"answers": resp.answers, "usage": resp.usage()}
+            rec = {"fingerprint": fp, "answers": resp.answers, "usage": resp.usage()}
             p.write_text(json.dumps(rec))
             return rec
 
